@@ -21,7 +21,11 @@ jobs:
       - run: composer update --prefer-dist --no-interaction --no-progress
       - run: composer lint
       - run: composer analyse
-      - run: composer audit
+      # What users install must be clean: advisories and abandoned packages both fail.
+      - run: composer audit --no-dev
+      # Dev tools too: advisories still fail, but an abandoned dev dependency
+      # (doctrine/annotations, pulled in by PHPBench) is only reported.
+      - run: composer audit --abandoned=report
 
   tests:
     name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
