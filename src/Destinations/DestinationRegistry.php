@@ -7,9 +7,10 @@ namespace Logward\Destinations;
 use Closure;
 use Logward\Contracts\Destination;
 use Logward\Exceptions\ConfigurationException;
+use Logward\Transport\HttpDependencies;
 
 /**
- * Maps driver names ("file", later "azure_monitor", "datadog", "http") to factories.
+ * Maps driver names ("file", "azure_monitor", "datadog", "http") to factories.
  *
  * Applications add their own destinations from a service provider:
  *
@@ -23,9 +24,20 @@ final class DestinationRegistry
     /** @var array<string, Closure(string, array<string, mixed>): Destination> */
     private array $factories = [];
 
-    public function __construct()
+    /**
+     * @param  HttpDependencies|null  $http  Needed for the network drivers; without it only "file" is available.
+     */
+    public function __construct(?HttpDependencies $http = null)
     {
         $this->extend('file', static fn (string $name, array $config): Destination => LocalFileDestination::fromConfig($name, $config));
+
+        if ($http === null) {
+            return;
+        }
+
+        $this->extend('azure_monitor', static fn (string $name, array $config): Destination => AzureMonitorDestination::fromConfig($name, $config, $http));
+        $this->extend('datadog', static fn (string $name, array $config): Destination => DatadogDestination::fromConfig($name, $config, $http));
+        $this->extend('http', static fn (string $name, array $config): Destination => HttpDestination::fromConfig($name, $config, $http));
     }
 
     /**

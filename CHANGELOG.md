@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+* Azure Monitor Logs destination (`azure_monitor`) using the Logs Ingestion API, with client secret and managed identity (App Service and IMDS) authentication and a shared token cache.
+* Datadog destination (`datadog`) using the HTTP logs intake v2, with reserved attributes and regional sites.
+* Generic HTTP destination (`http`) with NDJSON or JSON arrays, custom headers and HMAC request signing.
+* Retries with exponential backoff and jitter, Retry-After support, and a circuit breaker shared through the cache.
+* Batch splitting to each service's limits, 413 handling, and partial failure tracking so only undelivered lines reach the fallback file.
+* HTTPS only destinations, host allow list (`LOGWARD_ALLOWED_HOSTS`), certificate verification and no redirects.
+* `ext-curl` and `ext-zlib` requirements.
 * Per destination `encrypt` option: every line encrypted with AES 256 GCM in a JSON envelope, with the key id bound into the authenticated data.
 * Per destination `hash_chain` option: keyed HMAC chain per writer stream that detects edited, deleted, reordered and inserted lines.
 * Key rings with key ids and previous keys for rotation, using separate encryption and integrity keys.

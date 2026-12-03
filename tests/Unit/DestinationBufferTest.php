@@ -120,3 +120,34 @@ it('drops a record instead of writing it untransformed when a transformer fails'
     expect($destination->lines())->toBe([])
         ->and($notices[0])->toContain('could not encrypt');
 });
+
+it('sends only undelivered lines to the fallback after a partial failure', function (): void {
+    $fallbackPath = logwardTempDir().'/fallback.log';
+
+    $destination = new class implements Logward\Contracts\Destination
+    {
+        public function name(): string
+        {
+            return 'partial';
+        }
+
+        public function send(array $lines): void
+        {
+            throw Logward\Exceptions\DestinationException::partial(
+                'partial',
+                array_slice($lines, 1),
+                Logward\Exceptions\DestinationException::deliveryFailed('partial', 'second half failed', true),
+            );
+        }
+
+        public function close(): void {}
+    };
+
+    $buffer = new DestinationBuffer($destination, new BufferSettings(3, 1_000_000, 0), new FallbackWriter($fallbackPath, fn () => null));
+
+    $buffer->add("a\n");
+    $buffer->add("b\n");
+    $buffer->add("c\n");
+
+    expect(file_get_contents($fallbackPath))->toBe("b\nc\n");
+});

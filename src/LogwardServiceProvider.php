@@ -4,15 +4,25 @@ declare(strict_types=1);
 
 namespace Logward;
 
+use Illuminate\Contracts\Cache\Factory as CacheFactory;
+use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Log\LogManager;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Console\DecryptCommand;
 use Logward\Console\GenerateKeyCommand;
 use Logward\Console\VerifyCommand;
+use Logward\Contracts\StateStore;
 use Logward\Destinations\DestinationRegistry;
+use Logward\Exceptions\ConfigurationException;
+use Logward\State\CacheStore;
+use Logward\State\MemoryStore;
+use Logward\Support\ConfigReader;
+use Logward\Transport\HostPolicy;
+use Logward\Transport\HttpDependencies;
 use Monolog\Logger;
 
 /**
@@ -37,7 +47,18 @@ final class LogwardServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/logward.php', 'logward');
 
-        $this->app->singleton(DestinationRegistry::class);
+        $this->app->singleton(StateStore::class, static fn (Container $app): StateStore => self::stateStore($app));
+
+        $this->app->singleton(DestinationRegistry::class, static function (Container $app): DestinationRegistry {
+            /** @var Config $config */
+            $config = $app->make('config');
+            $logward = $config->get('logward', []);
+
+            return new DestinationRegistry(new HttpDependencies(
+                $app->make(StateStore::class),
+                HostPolicy::allowing((new ConfigReader(is_array($logward) ? $logward : [], 'logward'))->stringList('allowed_hosts')),
+            ));
+        });
         $this->app->singleton(LogwardChannelFactory::class);
     }
 
@@ -64,6 +85,36 @@ final class LogwardServiceProvider extends ServiceProvider
         });
 
         $this->registerFlushHooks();
+    }
+
+    /**
+     * Where tokens and circuit state are shared: the store named in
+     * logward.state_store, the default cache store when that is null, or
+     * this process only when it is "memory" or no cache is available.
+     *
+     * @throws ConfigurationException When the named cache store does not exist.
+     */
+    private static function stateStore(Container $app): StateStore
+    {
+        /** @var Config $config */
+        $config = $app->make('config');
+        $store = $config->get('logward.state_store');
+
+        if ($store === 'memory' || ! $app->bound('cache')) {
+            return new MemoryStore;
+        }
+
+        /** @var CacheFactory $cache */
+        $cache = $app->make('cache');
+
+        try {
+            return new CacheStore($cache->store(is_string($store) && $store !== '' ? $store : null));
+        } catch (InvalidArgumentException $error) {
+            throw new ConfigurationException(sprintf(
+                'logward.state_store names the cache store "%s", which is not defined in config/cache.php.',
+                is_string($store) ? $store : get_debug_type($store),
+            ), 0, $error);
+        }
     }
 
     private function registerFlushHooks(): void

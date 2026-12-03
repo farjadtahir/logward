@@ -122,3 +122,33 @@ function testKey(string $seed): string
 {
     return 'base64:'.base64_encode(str_repeat($seed, 32));
 }
+
+/**
+ * HTTP dependencies wired to a fake client, an in memory state store and
+ * no real sleeping.
+ *
+ * @param  list<string>  $allowedHosts
+ * @param  array<string, string>  $env
+ */
+function fakeHttp(
+    Logward\Tests\Fakes\FakeHttpClient $client,
+    ?Logward\Contracts\StateStore $state = null,
+    array $allowedHosts = [],
+    array $env = [],
+): Logward\Transport\HttpDependencies {
+    return new Logward\Transport\HttpDependencies(
+        $state ?? new Logward\State\MemoryStore,
+        Logward\Transport\HostPolicy::allowing($allowedHosts),
+        static fn (): Logward\Contracts\HttpClient => $client,
+        static function (int $milliseconds): void {},
+        static fn (string $name): ?string => $env[$name] ?? null,
+    );
+}
+
+/**
+ * A formatted record line like the JSON Lines formatter produces.
+ */
+function jsonLine(int $n, string $message = 'event'): string
+{
+    return json_encode(['timestamp' => '2026-12-04T10:00:00.000+00:00', 'level' => 'info', 'channel' => 'test', 'message' => "{$message} {$n}"])."\n";
+}

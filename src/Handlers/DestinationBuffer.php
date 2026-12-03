@@ -7,6 +7,7 @@ namespace Logward\Handlers;
 use Logward\Config\BufferSettings;
 use Logward\Contracts\Destination;
 use Logward\Contracts\LineTransformer;
+use Logward\Exceptions\DestinationException;
 use Logward\Support\FallbackWriter;
 use Throwable;
 
@@ -94,7 +95,10 @@ final class DestinationBuffer
         try {
             $this->destination->send($lines);
         } catch (Throwable $error) {
-            $this->fallback->write($lines, $this->destination->name(), $error);
+            // After a partial failure only the undelivered lines are kept, so nothing is duplicated.
+            $failed = $error instanceof DestinationException ? ($error->failedLines() ?? $lines) : $lines;
+
+            $this->fallback->write($failed, $this->destination->name(), $error);
         }
     }
 

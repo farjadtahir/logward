@@ -127,6 +127,16 @@ return [
     |   encrypt         encrypt every line with AES 256 GCM (needs security.encryption)
     |   hash_chain      add tamper evidence fields (needs security.integrity)
     |
+    | Network destinations (azure_monitor, datadog, http) also accept:
+    |   timeout             seconds per request (default 5)
+    |   connect_timeout     seconds to connect (default 2)
+    |   compress            gzip request bodies over 1 KB
+    |   retry               attempts, base_delay_ms, max_delay_ms
+    |   circuit             threshold (failed batches before pausing), cooldown (seconds)
+    |
+    | Only destinations a channel uses are checked, so unused ones below can
+    | stay unconfigured.
+    |
     */
 
     'destinations' => [
@@ -140,7 +150,61 @@ return [
             'encrypt' => env('LOGWARD_FILE_ENCRYPT', false),
             'hash_chain' => env('LOGWARD_FILE_HASH_CHAIN', false),
         ],
+
+        // Azure Monitor Logs, through the Logs Ingestion API. See the README for the DCR setup.
+        'azure' => [
+            'driver' => 'azure_monitor',
+            'endpoint' => env('LOGWARD_AZURE_ENDPOINT'),          // DCR logs ingestion endpoint or DCE URL
+            'rule_id' => env('LOGWARD_AZURE_RULE_ID'),            // DCR immutable id, dcr-...
+            'stream' => env('LOGWARD_AZURE_STREAM', 'Custom-LogwardLogs'),
+            'auth' => env('LOGWARD_AZURE_AUTH', 'client_secret'), // client_secret or managed_identity
+            'tenant_id' => env('LOGWARD_AZURE_TENANT_ID'),
+            'client_id' => env('LOGWARD_AZURE_CLIENT_ID'),        // also picks a user assigned managed identity
+            'client_secret' => env('LOGWARD_AZURE_CLIENT_SECRET'),
+            'authority_host' => env('LOGWARD_AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com'),
+            'audience' => env('LOGWARD_AZURE_AUDIENCE', 'https://monitor.azure.com'),
+        ],
+
+        // Datadog, through the HTTP logs intake (API v2).
+        'datadog' => [
+            'driver' => 'datadog',
+            'api_key' => env('LOGWARD_DATADOG_API_KEY'),
+            'site' => env('LOGWARD_DATADOG_SITE', 'datadoghq.com'),
+            'service' => env('LOGWARD_DATADOG_SERVICE', env('APP_NAME')),
+            'source' => 'laravel',
+            'tags' => env('LOGWARD_DATADOG_TAGS'),                // "env:production,team:payments"
+            'hostname' => env('LOGWARD_DATADOG_HOSTNAME'),        // defaults to the server host name
+        ],
+
+        // Any HTTP endpoint: a collector, SIEM or webhook.
+        'http' => [
+            'driver' => 'http',
+            'url' => env('LOGWARD_HTTP_URL'),
+            'format' => env('LOGWARD_HTTP_FORMAT', 'ndjson'),     // ndjson or json
+            'headers' => [],
+            'signing_secret' => env('LOGWARD_HTTP_SIGNING_SECRET'),
+            'compress' => false,
+        ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Network safety and shared state
+    |--------------------------------------------------------------------------
+    |
+    | allowed_hosts  When set, every network destination must point to one of
+    |                these hosts. "*.example.com" matches subdomains. A list
+    |                or a comma separated string.
+    |
+    | state_store    Cache store that holds Azure tokens and circuit breaker
+    |                state, shared by all PHP workers. Null uses the default
+    |                cache store; "memory" keeps it in each process only.
+    |
+    */
+
+    'allowed_hosts' => env('LOGWARD_ALLOWED_HOSTS'),
+
+    'state_store' => env('LOGWARD_STATE_STORE'),
 
     /*
     |--------------------------------------------------------------------------

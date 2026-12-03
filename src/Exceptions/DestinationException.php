@@ -12,15 +12,24 @@ use Throwable;
  * The retryable flag tells the transport layer whether trying again can help
  * (a timeout, a lock, a 429 or 5xx) or whether the batch should go straight
  * to the fallback (bad credentials, a 400, a path that can never be written).
- * Destinations never let this reach the host application: the buffer that
- * calls them catches it and routes the batch to the fallback writer.
+ *
+ * When only part of a batch failed, failedLines() lists exactly those lines,
+ * so the fallback file receives them and nothing that was already delivered
+ * is duplicated. Destinations never let this reach the host application:
+ * the buffer that calls them catches it.
  */
 final class DestinationException extends LogwardException
 {
+    /**
+     * @param  int|null  $status  HTTP status, when the failure came from an HTTP response.
+     * @param  list<string>|null  $failedLines  The lines that were not delivered, or null for the whole batch.
+     */
     public function __construct(
         string $message,
         private readonly bool $retryable = false,
         ?Throwable $previous = null,
+        private readonly ?int $status = null,
+        private readonly ?array $failedLines = null,
     ) {
         parent::__construct($message, 0, $previous);
     }
@@ -30,16 +39,47 @@ final class DestinationException extends LogwardException
         string $reason,
         bool $retryable = false,
         ?Throwable $previous = null,
+        ?int $status = null,
     ): self {
         return new self(
             sprintf('Logward destination "%s" failed: %s', $destination, $reason),
             $retryable,
             $previous,
+            $status,
+        );
+    }
+
+    /**
+     * Some lines were delivered and these were not.
+     *
+     * @param  list<string>  $failedLines
+     */
+    public static function partial(string $destination, array $failedLines, self $cause): self
+    {
+        return new self(
+            sprintf('Logward destination "%s" delivered part of a batch; %d line(s) failed: %s', $destination, count($failedLines), $cause->getMessage()),
+            $cause->isRetryable(),
+            $cause,
+            $cause->status(),
+            $failedLines,
         );
     }
 
     public function isRetryable(): bool
     {
         return $this->retryable;
+    }
+
+    public function status(): ?int
+    {
+        return $this->status;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    public function failedLines(): ?array
+    {
+        return $this->failedLines;
     }
 }
