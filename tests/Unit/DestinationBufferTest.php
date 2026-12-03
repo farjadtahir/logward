@@ -74,3 +74,49 @@ it('rate limits fallback notices', function (): void {
     expect($notices)->toHaveCount(1)
         ->and($notices[0])->toContain('dropped');
 });
+
+it('applies transformers before buffering so the fallback keeps them', function (): void {
+    $fallbackPath = logwardTempDir().'/fallback.log';
+    $destination = new FakeDestination('cloud');
+    $destination->failing = true;
+
+    $buffer = new DestinationBuffer(
+        $destination,
+        new BufferSettings(1, 1_000_000, 0),
+        new FallbackWriter($fallbackPath, fn () => null),
+        [new Logward\Security\LineEncrypter(testKeyRing())],
+    );
+
+    $buffer->add('{"message":"secret value"}'."\n");
+
+    expect(file_get_contents($fallbackPath))->toStartWith('{"_enc":')
+        ->not->toContain('secret value');
+});
+
+it('drops a record instead of writing it untransformed when a transformer fails', function (): void {
+    $notices = [];
+    $destination = new FakeDestination;
+
+    $failing = new class implements Logward\Contracts\LineTransformer
+    {
+        public function transform(string $line): string
+        {
+            throw Logward\Exceptions\EncryptionException::encryptFailed('simulated');
+        }
+    };
+
+    $buffer = new DestinationBuffer(
+        $destination,
+        new BufferSettings(1, 1_000_000, 0),
+        new FallbackWriter(null, function (string $message) use (&$notices): void {
+            $notices[] = $message;
+        }),
+        [$failing],
+    );
+
+    $buffer->add('{"message":"secret value"}'."\n");
+    $buffer->flush();
+
+    expect($destination->lines())->toBe([])
+        ->and($notices[0])->toContain('could not encrypt');
+});

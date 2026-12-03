@@ -9,6 +9,9 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Log\LogManager;
 use Illuminate\Support\ServiceProvider;
 use Logward\Channel\LogwardChannelFactory;
+use Logward\Console\DecryptCommand;
+use Logward\Console\GenerateKeyCommand;
+use Logward\Console\VerifyCommand;
 use Logward\Destinations\DestinationRegistry;
 use Monolog\Logger;
 
@@ -44,6 +47,12 @@ final class LogwardServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../config/logward.php' => $this->app->configPath('logward.php'),
             ], 'logward-config');
+
+            $this->commands([
+                GenerateKeyCommand::class,
+                DecryptCommand::class,
+                VerifyCommand::class,
+            ]);
         }
 
         $this->callAfterResolving('log', static function (LogManager $log): void {

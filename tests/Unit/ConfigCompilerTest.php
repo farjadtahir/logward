@@ -68,3 +68,33 @@ it('uses the app key as the hash secret when none is set', function (): void {
 
     expect($compiler->compile(['channel' => 'production'])->redaction?->hashKey)->toBe('base64:abc');
 });
+
+it('compiles destination security only when asked for', function (): void {
+    $config = logwardConfig('/tmp/logward.log', [
+        'destinations' => ['local' => ['encrypt' => true, 'hash_chain' => true]],
+        'security' => [
+            'encryption' => ['key_id' => 'k1', 'key' => testKey('a')],
+            'integrity' => ['key_id' => 'i1', 'key' => testKey('b')],
+        ],
+    ]);
+
+    $security = (new ConfigCompiler($config))->compile(['channel' => 'production'])->security['local'];
+
+    expect($security->encryption?->currentId())->toBe('k1')
+        ->and($security->integrity?->currentId())->toBe('i1')
+        ->and($security->transformers())->toHaveCount(2);
+
+    $plain = (new ConfigCompiler(logwardConfig('/tmp/logward.log')))->compile(['channel' => 'production'])->security['local'];
+
+    expect($plain->transformers())->toBe([]);
+});
+
+it('explains how to fix a missing security key', function (string $flag, string $env): void {
+    $config = logwardConfig('/tmp/logward.log', ['destinations' => ['local' => [$flag => true]]]);
+
+    expect(fn () => (new ConfigCompiler($config))->compile(['channel' => 'production']))
+        ->toThrow(ConfigurationException::class, $env);
+})->with([
+    ['encrypt', 'LOGWARD_ENCRYPTION_KEY'],
+    ['hash_chain', 'LOGWARD_INTEGRITY_KEY'],
+]);

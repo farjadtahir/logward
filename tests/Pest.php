@@ -99,3 +99,26 @@ function logwardConfig(string $logPath, array $overrides = []): array
         ],
     ], $overrides);
 }
+
+/**
+ * A key ring with deterministic test keys.
+ *
+ * @param  array<string, string>  $previous  Key id => key string, for rotation tests.
+ */
+function testKeyRing(string $id = 'k1', string $seed = 'a', array $previous = []): Logward\Security\KeyRing
+{
+    $ring = Logward\Security\KeyRing::fromConfig([
+        'key_id' => $id,
+        'key' => 'base64:'.base64_encode(str_repeat($seed, 32)),
+        'previous_keys' => $previous,
+    ], 'test');
+
+    assert($ring !== null);
+
+    return $ring;
+}
+
+function testKey(string $seed): string
+{
+    return 'base64:'.base64_encode(str_repeat($seed, 32));
+}

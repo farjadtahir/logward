@@ -8,6 +8,8 @@ use Logward\Exceptions\ConfigurationException;
 use Logward\Redaction\Pattern;
 use Logward\Redaction\PatternLibrary;
 use Logward\Redaction\RedactionMode;
+use Logward\Security\DestinationSecurity;
+use Logward\Security\KeyRing;
 use Logward\Support\Quietly;
 use Monolog\Level;
 
@@ -28,6 +30,9 @@ final class ConfigCompiler
      * keys such as "ip" do not catch unrelated keys such as "zip".
      */
     private const MIN_PARTIAL_KEY_LENGTH = 5;
+
+    /** @var array<string, KeyRing|null> Key rings built so far, by config section. */
+    private array $keyRings = [];
 
     /**
      * @param  array<mixed>  $config  The whole "logward" config array.
@@ -56,19 +61,85 @@ final class ConfigCompiler
         }
 
         $path = "channels.{$channelName}";
+        $destinations = $this->destinations($channel, $channelName, $path);
 
         return new ChannelSettings(
             name: $channelName,
             level: $this->level($loggingChannel['level'] ?? $channel['level'] ?? 'debug', "{$path}.level"),
             profile: $this->profile($this->string($channel, 'profile', "{$path}.profile", 'standard'), $channelName),
             redaction: $this->redaction($channel, $path),
-            destinations: $this->destinations($channel, $channelName, $path),
+            destinations: $destinations,
             buffer: $this->buffer($channel, $path),
             fallbackPath: $this->fallbackPath($channel, $path),
             context: $this->context($channel, $path),
             includeHost: $this->bool($channel, 'include_host', "{$path}.include_host", true),
             processors: $this->stringList($channel, 'processors', "{$path}.processors"),
+            security: $this->security($destinations),
         );
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $destinations
+     * @return array<string, DestinationSecurity>
+     */
+    private function security(array $destinations): array
+    {
+        $security = [];
+
+        foreach ($destinations as $name => $destination) {
+            $security[$name] = $this->destinationSecurity($destination, $name);
+        }
+
+        return $security;
+    }
+
+    /**
+     * Read a destination's "encrypt" and "hash_chain" flags and attach the
+     * key rings they need. Keys are only parsed when some destination
+     * asks for them, so a channel without security needs no keys at all.
+     *
+     * @param  array<string, mixed>  $destination
+     *
+     * @throws ConfigurationException
+     */
+    private function destinationSecurity(array $destination, string $name): DestinationSecurity
+    {
+        $path = "destinations.{$name}";
+        $encrypt = $this->bool($destination, 'encrypt', "{$path}.encrypt", false);
+        $chain = $this->bool($destination, 'hash_chain', "{$path}.hash_chain", false);
+
+        return new DestinationSecurity(
+            encryption: $encrypt ? $this->requiredKeyRing('encryption', 'LOGWARD_ENCRYPTION_KEY', "{$path}.encrypt") : null,
+            integrity: $chain ? $this->requiredKeyRing('integrity', 'LOGWARD_INTEGRITY_KEY', "{$path}.hash_chain") : null,
+        );
+    }
+
+    /**
+     * Build (once) the key ring for security.encryption or security.integrity.
+     *
+     * The two use separate keys on purpose: encryption keys protect
+     * confidentiality and may be shared with whoever reads the logs, while
+     * the integrity key should stay with the system that writes them.
+     *
+     * @throws ConfigurationException
+     */
+    private function requiredKeyRing(string $section, string $envName, string $requestedBy): KeyRing
+    {
+        if (! array_key_exists($section, $this->keyRings)) {
+            $security = $this->map($this->config, 'security', 'security', []);
+
+            $this->keyRings[$section] = KeyRing::fromConfig(
+                $this->map($security, $section, "security.{$section}", []),
+                "security.{$section}",
+            );
+        }
+
+        return $this->keyRings[$section] ?? throw new ConfigurationException(sprintf(
+            'Logward %s is on but no key is set. Run "php artisan logward:key --type=%s" and set %s.',
+            $requestedBy,
+            $section,
+            $envName,
+        ));
     }
 
     /**

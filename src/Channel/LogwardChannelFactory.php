@@ -19,6 +19,7 @@ use Logward\Processors\DetailProfileProcessor;
 use Logward\Processors\ProcessorPipeline;
 use Logward\Processors\RedactionProcessor;
 use Logward\Redaction\Redactor;
+use Logward\Security\DestinationSecurity;
 use Logward\Support\FallbackWriter;
 use Monolog\Logger;
 use Monolog\LogRecord;
@@ -61,6 +62,7 @@ final class LogwardChannelFactory
                 $this->destinations->make($name, $destinationConfig),
                 $settings->buffer,
                 $fallback,
+                ($settings->security[$name] ?? new DestinationSecurity)->transformers(),
             );
         }
 

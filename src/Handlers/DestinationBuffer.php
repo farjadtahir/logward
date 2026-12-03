@@ -6,6 +6,7 @@ namespace Logward\Handlers;
 
 use Logward\Config\BufferSettings;
 use Logward\Contracts\Destination;
+use Logward\Contracts\LineTransformer;
 use Logward\Support\FallbackWriter;
 use Throwable;
 
@@ -16,6 +17,10 @@ use Throwable;
  * request per batch instead of per record. Memory is bounded by the byte
  * limit, and a failed batch is handed to the fallback writer instead of
  * being kept, so a dead destination can never make the buffer grow.
+ *
+ * Transformers (encryption, hash chain) run as lines are added, before
+ * buffering. A batch that fails therefore reaches the fallback file in its
+ * transformed form, so encrypted logs stay encrypted even there.
  */
 final class DestinationBuffer
 {
@@ -28,16 +33,35 @@ final class DestinationBuffer
 
     private float $lastFlushAt;
 
+    /**
+     * @param  list<LineTransformer>  $transformers  Applied to each line in order.
+     */
     public function __construct(
         private readonly Destination $destination,
         private readonly BufferSettings $settings,
         private readonly FallbackWriter $fallback,
+        private readonly array $transformers = [],
     ) {
         $this->lastFlushAt = microtime(true);
     }
 
+    /**
+     * Never throws. If a transformer fails, the record is dropped and
+     * reported: writing it untransformed could leak plain text into an
+     * encrypted log.
+     */
     public function add(string $line): void
     {
+        foreach ($this->transformers as $transformer) {
+            try {
+                $line = $transformer->transform($line);
+            } catch (Throwable $error) {
+                $this->fallback->reportInternalError($error);
+
+                return;
+            }
+        }
+
         $this->lines[] = $line;
         $this->count++;
         $this->bytes += strlen($line);

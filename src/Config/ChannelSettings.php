@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Logward\Config;
 
+use Logward\Security\DestinationSecurity;
 use Monolog\Level;
 
 /**
@@ -17,6 +18,7 @@ final class ChannelSettings
     /**
      * @param  RedactionSettings|null  $redaction  Null when PII redaction is off for this channel.
      * @param  array<string, array<string, mixed>>  $destinations  Destination name to its raw config.
+     * @param  array<string, DestinationSecurity>  $security  Destination name to its encryption and hash chain options.
      * @param  array<string, scalar|null>  $context  Static fields added to every record.
      * @param  list<string>  $processors  Container bindings or class names of extra processors.
      */
@@ -31,5 +33,6 @@ final class ChannelSettings
         public readonly array $context,
         public readonly bool $includeHost,
         public readonly array $processors,
+        public readonly array $security = [],
     ) {}
 }

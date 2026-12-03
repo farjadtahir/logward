@@ -123,6 +123,10 @@ return [
     |   permission      file mode for new files
     |   locking         lock the file during each batch write
     |
+    | Any destination:
+    |   encrypt         encrypt every line with AES 256 GCM (needs security.encryption)
+    |   hash_chain      add tamper evidence fields (needs security.integrity)
+    |
     */
 
     'destinations' => [
@@ -133,6 +137,40 @@ return [
             'retention_days' => (int) env('LOGWARD_FILE_RETENTION_DAYS', 14),
             'permission' => 0640,
             'locking' => true,
+            'encrypt' => env('LOGWARD_FILE_ENCRYPT', false),
+            'hash_chain' => env('LOGWARD_FILE_HASH_CHAIN', false),
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Security keys
+    |--------------------------------------------------------------------------
+    |
+    | Keys are 32 random bytes written as "base64:...". Create one with:
+    |
+    |     php artisan logward:key --type=encryption
+    |     php artisan logward:key --type=integrity
+    |
+    | Encryption and integrity use separate keys, and neither falls back to
+    | APP_KEY, so rotating APP_KEY can never make old logs unreadable.
+    |
+    | To rotate, give the new key a new key_id and move the old key into
+    | previous_keys as "oldid:base64:...". Several entries are comma separated.
+    | Old lines stay readable as long as their key is listed.
+    |
+    */
+
+    'security' => [
+        'encryption' => [
+            'key_id' => env('LOGWARD_ENCRYPTION_KEY_ID', 'k1'),
+            'key' => env('LOGWARD_ENCRYPTION_KEY'),
+            'previous_keys' => env('LOGWARD_ENCRYPTION_PREVIOUS_KEYS'),
+        ],
+        'integrity' => [
+            'key_id' => env('LOGWARD_INTEGRITY_KEY_ID', 'i1'),
+            'key' => env('LOGWARD_INTEGRITY_KEY'),
+            'previous_keys' => env('LOGWARD_INTEGRITY_PREVIOUS_KEYS'),
         ],
     ],
 

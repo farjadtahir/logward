@@ -2,7 +2,7 @@
 
 A secure, high volume log driver for Laravel. Logward redacts personal data before it leaves your app, lets you choose how much detail each channel keeps, and sends logs to the destinations you configure.
 
-> **Status:** Phase 1 (core pipeline and local file destination). Azure Monitor Logs, Datadog, HTTP destinations and encrypted files are coming in later phases.
+> **Status:** Phases 1 and 2 (core pipeline, local file destination, encryption and tamper evidence). Azure Monitor Logs, Datadog and HTTP destinations are coming in later phases.
 
 ## Features in this release
 
@@ -11,6 +11,9 @@ A secure, high volume log driver for Laravel. Logward redacts personal data befo
 * **Detail profiles** (`minimal`, `standard`, `full`, or your own) that control context, extra fields, stack traces and message length without touching call sites.
 * **JSON Lines output** ready for log shippers. Newlines inside messages are escaped, so user input cannot forge log lines.
 * **Local file destination** with daily rotation, retention, file permissions and locking.
+* **Encrypted logs**: each line encrypted on its own with AES 256 GCM, with key ids and rotation.
+* **Tamper evidence**: a keyed hash chain that detects edited, deleted, reordered or inserted lines.
+* **Artisan tools**: `logward:key`, `logward:decrypt` and `logward:verify`.
 * **Built for volume**: config is compiled once, records below the channel level skip all processing, each record is formatted once, and lines are written in batches through one reused file handle.
 * **Never breaks your app**: failed batches go to a fallback file, internal errors go to a rate limited `error_log` notice, and nothing is thrown at the code that called `Log::info()`.
 * **Extensible**: add your own destinations and processors.
@@ -116,6 +119,67 @@ public function boot(DestinationRegistry $destinations): void
 
 Your class implements `Logward\Contracts\Destination`, which has three methods: `name()`, `send(array $lines)` and `close()`. Throw `Logward\Exceptions\DestinationException` on failure and Logward will move the batch to the fallback file.
 
+## Encrypted and tamper evident logs
+
+Both are switched on per destination, so you can encrypt the local file while still sending readable logs elsewhere.
+
+1. Create the keys:
+
+   ```bash
+   php artisan logward:key --type=encryption
+   php artisan logward:key --type=integrity
+   ```
+
+2. Put them in `.env` (or your secret store):
+
+   ```dotenv
+   LOGWARD_ENCRYPTION_KEY=base64:...
+   LOGWARD_INTEGRITY_KEY=base64:...
+   LOGWARD_FILE_ENCRYPT=true
+   LOGWARD_FILE_HASH_CHAIN=true
+   ```
+
+Encryption and integrity use separate keys, and neither falls back to `APP_KEY`, so rotating `APP_KEY` never makes old logs unreadable. If a destination asks for encryption and no key is set, the channel refuses to start rather than writing plain text.
+
+### Reading encrypted logs
+
+```bash
+php artisan logward:decrypt storage/logs/logward-2026-12-04.log
+php artisan logward:decrypt storage/logs/logward-2026-12-04.log --output=/tmp/plain.log
+```
+
+The file is streamed, so size does not matter. `--output` never overwrites an existing file and creates the new one readable by its owner only.
+
+### Checking for tampering
+
+```bash
+php artisan logward:verify storage/logs/logward-2026-12-0*.log storage/logs/logward-fallback.log
+```
+
+The command exits with a non zero status if anything is wrong, so it can run on a schedule. It reports edited lines, lines missing from the middle of the log, lines out of order, lines signed with an unknown key, and lines with no chain fields (use `--allow-unchained` if older, unchained lines are expected).
+
+Each PHP worker keeps its own chain (identified by a random stream id), because many workers append to one file at the same time. Verification does not need the encryption key.
+
+### Rotating keys
+
+Give the new key a new id and keep the old key as a previous key:
+
+```dotenv
+LOGWARD_ENCRYPTION_KEY_ID=k2
+LOGWARD_ENCRYPTION_KEY=base64:NEW...
+LOGWARD_ENCRYPTION_PREVIOUS_KEYS=k1:base64:OLD...
+```
+
+New lines use `k2`. Lines written with `k1` stay readable for as long as `k1` is listed. The integrity key rotates the same way with the `LOGWARD_INTEGRITY_*` variables.
+
+### What a line looks like
+
+```json
+{"_enc":{"v":1,"kid":"k1","iv":"...","ct":"...","tag":"..."},"_chain":{"kid":"i1","sid":"9f2c41d07a3be815","seq":41,"prev":"...","mac":"..."}}
+```
+
+Encryption and the chain add roughly 300 bytes per line, so a typical 200 byte record becomes about 500 bytes on disk. In a local benchmark the two together cost about 5 microseconds per record.
+
 ## How it works
 
 ```
@@ -123,6 +187,7 @@ Log::info()
   → level check (records below the level stop here)
   → context fields → your processors → detail profile → PII redaction
   → JSON Lines formatter (once per record)
+  → per destination: encryption, then hash chain (if enabled)
   → one buffer per destination (flushed by size, bytes, time, or end of request/job)
   → destination, or the fallback file if it fails
 ```
@@ -138,12 +203,18 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 | Fallback file fails | The batch is dropped and the notice says so |
 | A processor throws | That record is dropped and reported; your request carries on |
 | Redaction regex fails | The whole string is replaced (fail closed) |
+| Encryption fails | That record is dropped and reported; it is never written in plain text |
+| A destination with encryption fails | The fallback file receives the encrypted lines, not plain text |
 
 ## Known limits
 
 * Values are scanned only if they are strings, arrays or objects. Numbers are not pattern checked, so put numeric identifiers under a sensitive key if they must be hidden.
 * Objects that are not `Stringable`, `JsonSerializable`, enums, dates or exceptions are logged as `[object ClassName]` when PII is on, so their properties never leak.
 * Pattern detection reduces risk; it does not guarantee that no personal data reaches your logs. Review what you log.
+* The hash chain cannot detect removal of the most recent lines of a stream, or of a whole stream. Ship logs off the host promptly if that matters to you.
+* A batch that goes to the fallback file leaves a gap in the main file's chain. Include the fallback file when you verify.
+* Each encryption key is safe for about four billion lines. Rotate well before that.
+* Lost encryption keys mean unreadable logs. Back them up.
 
 ## Testing
 
@@ -154,8 +225,8 @@ composer check   # Pint, Larastan and Pest
 
 ## Roadmap
 
-1. **Core** (this release): pipeline, redaction, profiles, local file destination
-2. **Security**: encrypted files (AES 256 GCM), key rotation, hash chain tamper evidence
+1. **Core** (done): pipeline, redaction, profiles, local file destination
+2. **Security** (done): encrypted files (AES 256 GCM), key rotation, hash chain tamper evidence
 3. **Cloud destinations**: Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
 4. **Reliability**: queue mode, spool and ship, Artisan tools
 5. **Version 1.0**
