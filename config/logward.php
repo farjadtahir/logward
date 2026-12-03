@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+|--------------------------------------------------------------------------
+| Logward
+|--------------------------------------------------------------------------
+|
+| Logward is used through a channel in config/logging.php:
+|
+|     'secure' => [
+|         'driver' => 'logward',
+|         'channel' => 'production',   // a key under "channels" below
+|         'level' => env('LOG_LEVEL', 'debug'),
+|     ],
+|
+| Everything below is compiled once when that channel is first used, so
+| nothing in this file is read again per log record.
+|
+*/
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Detail profiles
+    |--------------------------------------------------------------------------
+    |
+    | How much of each record is written. A channel picks one by name.
+    |
+    | context             keep the context array passed to the log call
+    | extra               keep fields added by processors (app, env, host...)
+    | trace               keep exception stack traces (frame arguments are never kept)
+    | trace_frames        how many frames to keep when trace is on
+    | max_message_length  message cap in bytes, 0 for no cap
+    |
+    */
+
+    'profiles' => [
+        'minimal' => [
+            'context' => false,
+            'extra' => false,
+            'trace' => false,
+            'max_message_length' => 1024,
+        ],
+        'standard' => [
+            'context' => true,
+            'extra' => true,
+            'trace' => true,
+            'trace_frames' => 15,
+            'max_message_length' => 8192,
+        ],
+        'full' => [
+            'context' => true,
+            'extra' => true,
+            'trace' => true,
+            'trace_frames' => 50,
+            'max_message_length' => 0,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | PII redaction
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, personal data is removed before any destination sees the
+    | record. Each channel can override "enabled" with its own "pii" flag.
+    |
+    | mode         mask: replace with the replacement text
+    |              hash: replace with a keyed hash, so one user's records still correlate
+    |              remove: drop sensitive keys entirely (text matches are masked)
+    | key_match    partial: "user_password" matches "password" (keys of 5+ characters)
+    |              exact: only whole key names match
+    | keys         key names whose values are always redacted. Case and
+    |              separators are ignored, so creditCard matches credit_card.
+    | allow        key names that are never redacted, even if they match above
+    | patterns     built in text patterns: email, credit_card, ipv4, jwt,
+    |              bearer_token, us_ssn
+    | custom_patterns  name => PCRE pattern for your own identifiers
+    |
+    */
+
+    'pii' => [
+        'enabled' => env('LOGWARD_PII_ENABLED', true),
+        'mode' => env('LOGWARD_PII_MODE', 'mask'),
+        'hash_key' => env('LOGWARD_PII_HASH_KEY'),
+        'replacement' => '[REDACTED]',
+        'key_match' => 'partial',
+        'max_depth' => 8,
+
+        'keys' => [
+            'password', 'password_confirmation', 'passwd', 'secret', 'token',
+            'access_token', 'refresh_token', 'api_key', 'authorization', 'cookie',
+            'set_cookie', 'session', 'credit_card', 'card_number', 'cvv', 'cvc',
+            'iban', 'ssn', 'email', 'phone', 'date_of_birth', 'ip_address',
+        ],
+
+        'allow' => [
+            // 'session_id',
+        ],
+
+        'patterns' => ['email', 'credit_card', 'jwt', 'bearer_token'],
+
+        'custom_patterns' => [
+            // 'order_reference' => '/\bORD\d{8}\b/',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Destinations
+    |--------------------------------------------------------------------------
+    |
+    | Named places that records are sent to. Phase 1 ships the "file" driver;
+    | more drivers can be registered with DestinationRegistry::extend().
+    |
+    | file driver:
+    |   path            absolute path; with daily rotation the date is added before the extension
+    |   rotation        daily or none
+    |   retention_days  daily files to keep, 0 keeps all
+    |   permission      file mode for new files
+    |   locking         lock the file during each batch write
+    |
+    */
+
+    'destinations' => [
+        'local' => [
+            'driver' => 'file',
+            'path' => storage_path('logs/logward.log'),
+            'rotation' => env('LOGWARD_FILE_ROTATION', 'daily'),
+            'retention_days' => (int) env('LOGWARD_FILE_RETENTION_DAYS', 14),
+            'permission' => 0640,
+            'locking' => true,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Channels
+    |--------------------------------------------------------------------------
+    |
+    | A channel ties a profile, PII settings and destinations together.
+    |
+    | level         minimum level; the logging.php "level" wins when set
+    | pii           true or false to override pii.enabled, null to inherit
+    | transport     batch_size and batch_bytes flush the buffer when reached;
+    |               flush_interval (seconds) flushes on the next record once elapsed.
+    |               Buffers are also flushed at the end of every request, job
+    |               and Octane tick.
+    | fallback      where failed batches are kept; false to only use error_log
+    | context       static fields added to every record's extra
+    | include_host  add the server host name, resolved at runtime
+    | processors    invokable classes run before profile trimming and redaction
+    |
+    */
+
+    'channels' => [
+        'production' => [
+            'level' => env('LOGWARD_LEVEL', 'debug'),
+            'profile' => env('LOGWARD_PROFILE', 'standard'),
+            'pii' => null,
+            'destinations' => ['local'],
+            'transport' => [
+                'batch_size' => (int) env('LOGWARD_BATCH_SIZE', 100),
+                'batch_bytes' => (int) env('LOGWARD_BATCH_BYTES', 262144),
+                'flush_interval' => (float) env('LOGWARD_FLUSH_INTERVAL', 2),
+            ],
+            'fallback' => [
+                'path' => storage_path('logs/logward-fallback.log'),
+            ],
+            'context' => [
+                'app' => env('APP_NAME', 'laravel'),
+                'env' => env('APP_ENV', 'production'),
+            ],
+            'include_host' => true,
+            'processors' => [],
+        ],
+    ],
+
+];

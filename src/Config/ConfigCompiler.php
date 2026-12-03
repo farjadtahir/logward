@@ -1,0 +1,421 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Logward\Config;
+
+use Logward\Exceptions\ConfigurationException;
+use Logward\Redaction\Pattern;
+use Logward\Redaction\PatternLibrary;
+use Logward\Redaction\RedactionMode;
+use Logward\Support\Quietly;
+use Monolog\Level;
+
+/**
+ * Turns config/logward.php plus one logging.php channel entry into ChannelSettings.
+ *
+ * All validation happens here, once per channel, and every problem is
+ * reported as a ConfigurationException that names the exact config path.
+ * Nothing in this class runs per log record.
+ */
+final class ConfigCompiler
+{
+    /** PSR log levels in order of severity. */
+    private const LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
+
+    /**
+     * Partial key matching is limited to names at least this long, so short
+     * keys such as "ip" do not catch unrelated keys such as "zip".
+     */
+    private const MIN_PARTIAL_KEY_LENGTH = 5;
+
+    /**
+     * @param  array<mixed>  $config  The whole "logward" config array.
+     * @param  string|null  $appKey  Laravel's APP_KEY, used as the hash key when none is configured.
+     * @param  string|null  $defaultFallbackPath  Used when a channel does not set fallback.path.
+     */
+    public function __construct(
+        private readonly array $config,
+        private readonly ?string $appKey = null,
+        private readonly ?string $defaultFallbackPath = null,
+    ) {}
+
+    /**
+     * @param  array<mixed>  $loggingChannel  The channel entry from config/logging.php.
+     *
+     * @throws ConfigurationException
+     */
+    public function compile(array $loggingChannel): ChannelSettings
+    {
+        $channelName = $this->string($loggingChannel, 'channel', 'logging channel "channel"', 'default');
+        $channels = $this->map($this->config, 'channels', 'channels');
+        $channel = $channels[$channelName] ?? null;
+
+        if (! is_array($channel)) {
+            throw ConfigurationException::unknownChannel($channelName);
+        }
+
+        $path = "channels.{$channelName}";
+
+        return new ChannelSettings(
+            name: $channelName,
+            level: $this->level($loggingChannel['level'] ?? $channel['level'] ?? 'debug', "{$path}.level"),
+            profile: $this->profile($this->string($channel, 'profile', "{$path}.profile", 'standard'), $channelName),
+            redaction: $this->redaction($channel, $path),
+            destinations: $this->destinations($channel, $channelName, $path),
+            buffer: $this->buffer($channel, $path),
+            fallbackPath: $this->fallbackPath($channel, $path),
+            context: $this->context($channel, $path),
+            includeHost: $this->bool($channel, 'include_host', "{$path}.include_host", true),
+            processors: $this->stringList($channel, 'processors', "{$path}.processors"),
+        );
+    }
+
+    /**
+     * Resolve the level to Monolog's enum here, once, so the handler gets
+     * an exact type and nothing converts level names per record.
+     */
+    private function level(mixed $value, string $path): Level
+    {
+        return match (is_string($value) ? strtolower($value) : null) {
+            'debug' => Level::Debug,
+            'info' => Level::Info,
+            'notice' => Level::Notice,
+            'warning' => Level::Warning,
+            'error' => Level::Error,
+            'critical' => Level::Critical,
+            'alert' => Level::Alert,
+            'emergency' => Level::Emergency,
+            default => throw ConfigurationException::invalidValue($path, 'one of '.implode(', ', self::LEVELS), $value),
+        };
+    }
+
+    private function profile(string $name, string $channelName): DetailProfile
+    {
+        $profiles = $this->map($this->config, 'profiles', 'profiles');
+        $profile = $profiles[$name] ?? null;
+
+        if (! is_array($profile)) {
+            throw ConfigurationException::unknownProfile($name, $channelName);
+        }
+
+        $path = "profiles.{$name}";
+
+        return new DetailProfile(
+            name: $name,
+            includeContext: $this->bool($profile, 'context', "{$path}.context", true),
+            includeExtra: $this->bool($profile, 'extra', "{$path}.extra", true),
+            includeTrace: $this->bool($profile, 'trace', "{$path}.trace", false),
+            traceFrames: $this->int($profile, 'trace_frames', "{$path}.trace_frames", 20, 1),
+            maxMessageBytes: $this->int($profile, 'max_message_length', "{$path}.max_message_length", 0, 0),
+        );
+    }
+
+    /**
+     * @param  array<mixed>  $channel
+     */
+    private function redaction(array $channel, string $channelPath): ?RedactionSettings
+    {
+        $pii = $this->map($this->config, 'pii', 'pii');
+        $enabled = $this->bool($pii, 'enabled', 'pii.enabled', true);
+
+        // A channel may switch PII off or on regardless of the global default.
+        if (array_key_exists('pii', $channel) && $channel['pii'] !== null) {
+            $enabled = $this->bool($channel, 'pii', "{$channelPath}.pii", $enabled);
+        }
+
+        if (! $enabled) {
+            return null;
+        }
+
+        $modeValue = $this->string($pii, 'mode', 'pii.mode', RedactionMode::Mask->value);
+        $mode = RedactionMode::tryFrom($modeValue)
+            ?? throw ConfigurationException::invalidValue('pii.mode', 'one of mask, hash, remove', $modeValue);
+
+        $keyMatch = $this->string($pii, 'key_match', 'pii.key_match', 'partial');
+
+        if (! in_array($keyMatch, ['partial', 'exact'], true)) {
+            throw ConfigurationException::invalidValue('pii.key_match', 'either partial or exact', $keyMatch);
+        }
+
+        $hashKey = $this->nullableString($pii, 'hash_key', 'pii.hash_key') ?? $this->appKey ?? '';
+
+        if ($mode === RedactionMode::Hash && $hashKey === '') {
+            throw new ConfigurationException(
+                'Logward PII mode "hash" needs a secret. Set LOGWARD_PII_HASH_KEY or APP_KEY.',
+            );
+        }
+
+        return new RedactionSettings(
+            mode: $mode,
+            keys: $this->normaliseKeys($this->stringList($pii, 'keys', 'pii.keys')),
+            allow: $this->normaliseKeys($this->stringList($pii, 'allow', 'pii.allow')),
+            patterns: $this->patterns($pii),
+            partialKeyMatch: $keyMatch === 'partial',
+            replacement: $this->string($pii, 'replacement', 'pii.replacement', '[REDACTED]'),
+            hashKey: $hashKey,
+            maxDepth: $this->int($pii, 'max_depth', 'pii.max_depth', 8, 1),
+        );
+    }
+
+    /**
+     * @param  array<mixed>  $pii
+     * @return list<Pattern>
+     */
+    private function patterns(array $pii): array
+    {
+        $patterns = [];
+
+        foreach ($this->stringList($pii, 'patterns', 'pii.patterns') as $name) {
+            if (! PatternLibrary::has($name)) {
+                throw ConfigurationException::invalidValue(
+                    'pii.patterns',
+                    'a list of built in pattern names ('.implode(', ', PatternLibrary::names()).')',
+                    $name,
+                );
+            }
+
+            $patterns[] = PatternLibrary::make($name);
+        }
+
+        foreach ($this->map($pii, 'custom_patterns', 'pii.custom_patterns', []) as $name => $regex) {
+            $path = "pii.custom_patterns.{$name}";
+
+            if (! is_string($regex) || ! $this->isValidRegex($regex)) {
+                throw ConfigurationException::invalidValue($path, 'a valid PCRE pattern with delimiters', $regex);
+            }
+
+            $patterns[] = new Pattern((string) $name, $regex);
+        }
+
+        return $patterns;
+    }
+
+    /**
+     * @param  array<mixed>  $channel
+     * @return array<string, array<string, mixed>>
+     */
+    private function destinations(array $channel, string $channelName, string $path): array
+    {
+        $names = $this->stringList($channel, 'destinations', "{$path}.destinations");
+
+        if ($names === []) {
+            throw ConfigurationException::invalidValue("{$path}.destinations", 'a non empty list of destination names', []);
+        }
+
+        $defined = $this->map($this->config, 'destinations', 'destinations');
+        $resolved = [];
+
+        foreach ($names as $name) {
+            $destination = $defined[$name] ?? null;
+
+            if (! is_array($destination)) {
+                throw ConfigurationException::unknownDestination($name, $channelName);
+            }
+
+            /** @var array<string, mixed> $destination */
+            $resolved[$name] = $destination;
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * @param  array<mixed>  $channel
+     */
+    private function buffer(array $channel, string $channelPath): BufferSettings
+    {
+        $transport = $this->map($channel, 'transport', "{$channelPath}.transport", []);
+        $path = "{$channelPath}.transport";
+
+        $interval = $transport['flush_interval'] ?? 2.0;
+
+        if ((! is_int($interval) && ! is_float($interval)) || $interval < 0) {
+            throw ConfigurationException::invalidValue("{$path}.flush_interval", 'a number of seconds, 0 or more', $interval);
+        }
+
+        return new BufferSettings(
+            maxRecords: $this->int($transport, 'batch_size', "{$path}.batch_size", 100, 1),
+            maxBytes: $this->int($transport, 'batch_bytes', "{$path}.batch_bytes", 262_144, 1),
+            flushIntervalSeconds: (float) $interval,
+        );
+    }
+
+    /**
+     * @param  array<mixed>  $channel
+     */
+    private function fallbackPath(array $channel, string $channelPath): ?string
+    {
+        $fallback = $channel['fallback'] ?? [];
+
+        // false switches the fallback file off; failures then only reach error_log.
+        if ($fallback === false) {
+            return null;
+        }
+
+        if (! is_array($fallback)) {
+            throw ConfigurationException::invalidValue("{$channelPath}.fallback", 'an array or false', $fallback);
+        }
+
+        return $this->nullableString($fallback, 'path', "{$channelPath}.fallback.path") ?? $this->defaultFallbackPath;
+    }
+
+    /**
+     * @param  array<mixed>  $channel
+     * @return array<string, scalar|null>
+     */
+    private function context(array $channel, string $channelPath): array
+    {
+        $context = [];
+
+        foreach ($this->map($channel, 'context', "{$channelPath}.context", []) as $key => $value) {
+            if (! is_scalar($value) && $value !== null) {
+                throw ConfigurationException::invalidValue("{$channelPath}.context.{$key}", 'a scalar or null', $value);
+            }
+
+            $context[(string) $key] = $value;
+        }
+
+        return $context;
+    }
+
+    /**
+     * Normalise keys the same way the Redactor normalises record keys, so
+     * "creditCard", "credit_card" and "Credit-Card" all match one entry.
+     *
+     * @param  list<string>  $keys
+     * @return list<string>
+     */
+    private function normaliseKeys(array $keys): array
+    {
+        $normalised = [];
+
+        foreach ($keys as $key) {
+            $key = self::normaliseKey($key);
+
+            if ($key !== '') {
+                $normalised[$key] = $key;
+            }
+        }
+
+        return array_values($normalised);
+    }
+
+    public static function normaliseKey(string $key): string
+    {
+        return strtolower(preg_replace('/[^A-Za-z0-9]+/', '', $key) ?? $key);
+    }
+
+    public static function minPartialKeyLength(): int
+    {
+        return self::MIN_PARTIAL_KEY_LENGTH;
+    }
+
+    private function isValidRegex(string $regex): bool
+    {
+        [$result] = Quietly::run(static fn (): int|false => preg_match($regex, ''));
+
+        return $result !== false;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     * @param  array<mixed>|null  $default  Null means the key is required.
+     * @return array<mixed>
+     */
+    private function map(array $source, string $key, string $path, ?array $default = null): array
+    {
+        $value = $source[$key] ?? $default;
+
+        if (! is_array($value)) {
+            throw ConfigurationException::invalidValue($path, 'an array', $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     */
+    private function string(array $source, string $key, string $path, string $default): string
+    {
+        $value = $source[$key] ?? $default;
+
+        if (! is_string($value) || $value === '') {
+            throw ConfigurationException::invalidValue($path, 'a non empty string', $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     */
+    private function nullableString(array $source, string $key, string $path): ?string
+    {
+        $value = $source[$key] ?? null;
+
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (! is_string($value)) {
+            throw ConfigurationException::invalidValue($path, 'a string or null', $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     */
+    private function bool(array $source, string $key, string $path, bool $default): bool
+    {
+        $value = $source[$key] ?? $default;
+
+        if (! is_bool($value)) {
+            throw ConfigurationException::invalidValue($path, 'true or false', $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     */
+    private function int(array $source, string $key, string $path, int $default, int $min): int
+    {
+        $value = $source[$key] ?? $default;
+
+        if (! is_int($value) || $value < $min) {
+            throw ConfigurationException::invalidValue($path, "an integer of at least {$min}", $value);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<mixed>  $source
+     * @return list<string>
+     */
+    private function stringList(array $source, string $key, string $path): array
+    {
+        $value = $source[$key] ?? [];
+
+        if (! is_array($value)) {
+            throw ConfigurationException::invalidValue($path, 'a list of strings', $value);
+        }
+
+        $list = [];
+
+        foreach ($value as $item) {
+            if (! is_string($item) || $item === '') {
+                throw ConfigurationException::invalidValue($path, 'a list of non empty strings', $item);
+            }
+
+            $list[] = $item;
+        }
+
+        return $list;
+    }
+}

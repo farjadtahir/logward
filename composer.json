@@ -1,0 +1,79 @@
+{
+    "name": "farjadtahir/logward",
+    "description": "A secure, high volume log driver for Laravel with optional PII redaction, detail profiles and pluggable destinations.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "laravel",
+        "logging",
+        "log",
+        "monolog",
+        "pii",
+        "gdpr",
+        "redaction",
+        "observability"
+    ],
+    "authors": [
+        {
+            "name": "Farjad Tahir",
+            "homepage": "https://github.com/farjadtahir"
+        }
+    ],
+    "homepage": "https://github.com/farjadtahir/logward",
+    "support": {
+        "issues": "https://github.com/farjadtahir/logward/issues",
+        "source": "https://github.com/farjadtahir/logward"
+    },
+    "require": {
+        "php": "^8.2",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "illuminate/contracts": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0",
+        "monolog/monolog": "^3.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.18",
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "pestphp/pest": "^3.0 || ^4.0",
+        "pestphp/pest-plugin-laravel": "^3.0 || ^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Logward\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Logward\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Logward\\LogwardServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "pest",
+        "analyse": "phpstan analyse --memory-limit=1G",
+        "format": "pint",
+        "lint": "pint --test",
+        "check": [
+            "@lint",
+            "@analyse",
+            "@test"
+        ]
+    },
+    "config": {
+        "sort-packages": true,
+        "preferred-install": "dist",
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

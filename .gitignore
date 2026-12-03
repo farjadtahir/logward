@@ -1,0 +1,10 @@
+/vendor/
+/build/
+/coverage/
+composer.lock
+.phpunit.result.cache
+.phpunit.cache/
+.php-cs-fixer.cache
+.idea/
+.vscode/
+.DS_Store

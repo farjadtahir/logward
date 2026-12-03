@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Logward\Destinations;
+
+use Closure;
+use Logward\Contracts\Destination;
+use Logward\Exceptions\ConfigurationException;
+
+/**
+ * Maps driver names ("file", later "azure_monitor", "datadog", "http") to factories.
+ *
+ * Applications add their own destinations from a service provider:
+ *
+ *     $this->app->make(DestinationRegistry::class)->extend('kafka',
+ *         fn (string $name, array $config) => new KafkaDestination($name, $config));
+ *
+ * and then use 'driver' => 'kafka' under "destinations" in config/logward.php.
+ */
+final class DestinationRegistry
+{
+    /** @var array<string, Closure(string, array<string, mixed>): Destination> */
+    private array $factories = [];
+
+    public function __construct()
+    {
+        $this->extend('file', static fn (string $name, array $config): Destination => LocalFileDestination::fromConfig($name, $config));
+    }
+
+    /**
+     * Register or replace a driver.
+     *
+     * @param  Closure(string, array<string, mixed>): Destination  $factory
+     */
+    public function extend(string $driver, Closure $factory): void
+    {
+        $this->factories[$driver] = $factory;
+    }
+
+    public function has(string $driver): bool
+    {
+        return isset($this->factories[$driver]);
+    }
+
+    /**
+     * Build a destination from its config entry.
+     *
+     * @param  array<string, mixed>  $config
+     *
+     * @throws ConfigurationException
+     */
+    public function make(string $name, array $config): Destination
+    {
+        $driver = $config['driver'] ?? null;
+
+        if (! is_string($driver) || $driver === '') {
+            throw ConfigurationException::invalidValue("destinations.{$name}.driver", 'a driver name', $driver);
+        }
+
+        $factory = $this->factories[$driver] ?? throw ConfigurationException::unknownDriver($driver, $name);
+
+        return $factory($name, $config);
+    }
+}
