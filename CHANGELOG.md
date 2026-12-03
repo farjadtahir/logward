@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+* Delivery modes per channel: `direct`, `queue` (ShipLogBatch job that never throws) and `spool` (atomic batch files sent by `logward:ship`, with locking and a failed folder for refused lines).
+* Volume controls per channel: per level sampling, folding of repeated records, and a per process rate limit, each reported through summary records.
+* Per destination fallback files via a `{destination}` placeholder, now the default path.
+* Artisan commands `logward:ship`, `logward:replay`, `logward:test` and `logward:status`, and a Logward section in `php artisan about`.
+* `DestinationException::isRejected()` for payloads a service refuses; other chunks keep sending after a refused one.
+* `illuminate/bus`, `illuminate/console` and `illuminate/queue` requirements.
+
 * Azure Monitor Logs destination (`azure_monitor`) using the Logs Ingestion API, with client secret and managed identity (App Service and IMDS) authentication and a shared token cache.
 * Datadog destination (`datadog`) using the HTTP logs intake v2, with reserved attributes and regional sites.
 * Generic HTTP destination (`http`) with NDJSON or JSON arrays, custom headers and HMAC request signing.
@@ -28,3 +35,7 @@ All notable changes to this project are documented here. The format follows Keep
 * Batched delivery per destination with a fallback file and rate limited notices.
 * Buffer flushing at the end of requests, Artisan commands, queued jobs and Octane requests.
 * Destination registry for custom drivers.
+
+### Changed
+
+* The default fallback file is now `storage/logs/logward-fallback-{destination}.log`, one per destination. A fixed `fallback.path` in your config keeps working as before.

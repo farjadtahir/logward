@@ -21,6 +21,9 @@ final class HttpSender
 {
     private const RETRYABLE_STATUSES = [408, 425, 429, 500, 502, 503, 504];
 
+    /** The service refused the payload itself; sending it again cannot succeed. */
+    private const REJECTED_STATUSES = [400, 413, 422];
+
     /** @var Closure(int): void */
     private readonly Closure $sleep;
 
@@ -104,6 +107,7 @@ final class HttpSender
                 $retryable,
                 $networkError,
                 $status,
+                in_array($status, self::REJECTED_STATUSES, true),
             );
         }
     }

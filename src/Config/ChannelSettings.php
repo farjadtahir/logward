@@ -34,5 +34,8 @@ final class ChannelSettings
         public readonly bool $includeHost,
         public readonly array $processors,
         public readonly array $security = [],
+        public readonly DeliveryMode $delivery = DeliveryMode::Direct,
+        public readonly ?QueueSettings $queue = null,
+        public readonly GateSettings $gate = new GateSettings,
     ) {}
 }

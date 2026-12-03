@@ -85,3 +85,17 @@ it('requires an API key', function (): void {
     expect(fn () => DatadogDestination::fromConfig('datadog', datadogConfig(['api_key' => null]), fakeHttp(new FakeHttpClient)))
         ->toThrow(ConfigurationException::class, 'destinations.datadog.api_key');
 });
+
+it('keeps sending the other chunks when one is refused', function (): void {
+    $client = (new FakeHttpClient)->push(new HttpResponse(202), new HttpResponse(400, [], '{"error":"bad"}'));
+    $lines = array_map(jsonLine(...), range(1, 2500));
+
+    try {
+        DatadogDestination::fromConfig('datadog', datadogConfig(), fakeHttp($client))->send($lines);
+        $this->fail('Expected a DestinationException.');
+    } catch (DestinationException $error) {
+        expect($error->isRejected())->toBeTrue()
+            ->and($error->failedLines())->toBe(array_slice($lines, 1000, 1000))
+            ->and($client->requests)->toHaveCount(3);
+    }
+});

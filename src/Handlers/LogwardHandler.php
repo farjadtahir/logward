@@ -24,12 +24,14 @@ final class LogwardHandler extends AbstractProcessingHandler
 {
     /**
      * @param  list<DestinationBuffer>  $buffers
+     * @param  RecordGate|null  $gate  Sampling, deduplication and rate limiting, when configured.
      */
     public function __construct(
         private readonly array $buffers,
         private readonly FallbackWriter $fallback,
         int|string|Level $level = Level::Debug,
         bool $bubble = true,
+        private readonly ?RecordGate $gate = null,
     ) {
         parent::__construct($level, $bubble);
     }
@@ -41,13 +43,20 @@ final class LogwardHandler extends AbstractProcessingHandler
      */
     public function handle(LogRecord $record): bool
     {
-        try {
-            return parent::handle($record);
-        } catch (Throwable $error) {
-            $this->fallback->reportInternalError($error);
-
-            return $this->bubble === false;
+        if ($this->gate === null) {
+            return $this->handleSafely($record);
         }
+
+        // Level first, so the gate never spends anything on records the channel ignores.
+        if (! $this->isHandling($record)) {
+            return false;
+        }
+
+        foreach ($this->gate->admit($record) as $admitted) {
+            $this->handleSafely($admitted);
+        }
+
+        return $this->bubble === false;
     }
 
     /**
@@ -55,6 +64,10 @@ final class LogwardHandler extends AbstractProcessingHandler
      */
     public function flush(): void
     {
+        foreach ($this->gate?->drain() ?? [] as $summary) {
+            $this->handleSafely($summary);
+        }
+
         foreach ($this->buffers as $buffer) {
             $buffer->flush();
         }
@@ -62,6 +75,10 @@ final class LogwardHandler extends AbstractProcessingHandler
 
     public function close(): void
     {
+        foreach ($this->gate?->drain() ?? [] as $summary) {
+            $this->handleSafely($summary);
+        }
+
         foreach ($this->buffers as $buffer) {
             $buffer->close();
         }
@@ -78,6 +95,17 @@ final class LogwardHandler extends AbstractProcessingHandler
         $this->flush();
 
         parent::reset();
+    }
+
+    private function handleSafely(LogRecord $record): bool
+    {
+        try {
+            return parent::handle($record);
+        } catch (Throwable $error) {
+            $this->fallback->reportInternalError($error);
+
+            return $this->bubble === false;
+        }
     }
 
     protected function write(LogRecord $record): void

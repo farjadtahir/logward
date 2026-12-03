@@ -151,3 +151,14 @@ it('sends only undelivered lines to the fallback after a partial failure', funct
 
     expect(file_get_contents($fallbackPath))->toBe("b\nc\n");
 });
+
+it('gives each destination its own fallback file when the path asks for it', function (): void {
+    $directory = logwardTempDir();
+    $fallback = new FallbackWriter($directory.'/fallback-{destination}.log', fn () => null);
+
+    $fallback->write(["a\n"], 'datadog', new RuntimeException('down'));
+    $fallback->write(["b\n"], 'azure/../x', new RuntimeException('down'));
+
+    expect(file_get_contents($directory.'/fallback-datadog.log'))->toBe("a\n")
+        ->and(file_get_contents($directory.'/fallback-azure_.._x.log'))->toBe("b\n");
+});

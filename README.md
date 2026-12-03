@@ -2,7 +2,7 @@
 
 A secure, high volume log driver for Laravel. Logward redacts personal data before it leaves your app, lets you choose how much detail each channel keeps, and sends logs to the destinations you configure.
 
-> **Status:** Phases 1 to 3 (core pipeline, encryption and tamper evidence, cloud destinations). Queue mode and spool and ship are coming in Phase 4.
+> **Status:** Phases 1 to 4 are complete (core pipeline, encryption and tamper evidence, cloud destinations, delivery modes and volume controls). Version 1.0 follows once the live tests against Azure and Datadog are done.
 
 ## Features in this release
 
@@ -18,6 +18,9 @@ A secure, high volume log driver for Laravel. Logward redacts personal data befo
 * **Datadog** through the HTTP logs intake, with reserved attributes filled in.
 * **Any HTTP endpoint**, with optional HMAC request signing.
 * **Resilient delivery**: retries with backoff and jitter, Retry-After support, a circuit breaker shared across workers, automatic splitting of oversized batches, and partial failure tracking so nothing is lost or sent twice.
+* **Three delivery modes**: send directly, through a Laravel queue, or spool to disk and ship from a separate worker so requests never wait on the network.
+* **Volume controls**: per level sampling, folding of repeated messages, and a per process rate limit against log floods.
+* **Operations tools**: `logward:ship`, `logward:replay`, `logward:test`, `logward:status`, and a section in `php artisan about`.
 * **Built for volume**: config is compiled once, records below the channel level skip all processing, each record is formatted once, and lines are written in batches through one reused file handle.
 * **Never breaks your app**: failed batches go to a fallback file, internal errors go to a rate limited `error_log` notice, and nothing is thrown at the code that called `Log::info()`.
 * **Extensible**: add your own destinations and processors.
@@ -308,6 +311,94 @@ Azure tokens and the circuit breaker state live in your default cache store, so 
 * `LOGWARD_ALLOWED_HOSTS` restricts where logs may go, for example `*.ingest.monitor.azure.com,http-intake.logs.datadoghq.eu`. A channel pointing anywhere else refuses to start.
 * API keys, client secrets, signing secrets and tokens are hidden from `var_dump` and `print_r` output.
 
+## Delivery modes
+
+Set `delivery` per channel (or `LOGWARD_DELIVERY`). Local file destinations are always written directly; the mode decides how batches reach network destinations.
+
+| Mode | How it works | Use it when |
+| --- | --- | --- |
+| `direct` (default) | The PHP process sends at the end of the request or job, or when a buffer fills | You want no extra moving parts |
+| `queue` | Each batch becomes a queued job and a queue worker sends it | You already run queue workers |
+| `spool` | Each batch is written to a local spool file; `logward:ship` sends it | You want requests to never touch the network |
+
+### Spool and ship
+
+```dotenv
+LOGWARD_DELIVERY=spool
+```
+
+Then run the shipper, either as a long running worker under Supervisor:
+
+```bash
+php artisan logward:ship
+```
+
+or from the scheduler:
+
+```php
+Schedule::command('logward:ship --max-time=55')->everyMinute()->withoutOverlapping();
+```
+
+* Batches are written atomically (temporary file, then rename), so the shipper never reads half a batch.
+* A spool file is deleted only after its lines are delivered. A crash can cause a resend, never a loss.
+* After a partial failure only the undelivered lines stay in the spool.
+* Lines the service refuses (400, 413, 422, or too large) move to a `failed` folder next to the spool so they never block what comes after. Everything else, including bad credentials, stays in the spool until it goes through, so fixing the config is enough.
+* Several shippers can run at once; a lock per destination stops them sending the same batch twice.
+* When the disk has less than `LOGWARD_SPOOL_MIN_FREE_MB` (512 MB by default) free, batches go to the fallback file instead.
+
+In a local test, writing to the spool cost about 0.5 microseconds per record on the request side.
+
+### Queue
+
+```dotenv
+LOGWARD_DELIVERY=queue
+LOGWARD_QUEUE_CONNECTION=redis
+LOGWARD_QUEUE=logs
+```
+
+Each batch is a `ShipLogBatch` job. The job never throws, so a failing destination cannot start a loop of error logs about failed log jobs. A temporary failure releases the job with the configured backoff (`5, 30, 120, 300` seconds by default, 5 tries); a partial failure queues a new job with only the undelivered lines; a refused payload or the last attempt goes to the fallback file. With the `sync` connection there is no later attempt, so failures go straight to the fallback file.
+
+Queue drivers limit message size. Amazon SQS accepts 256 KB, so with SQS keep `LOGWARD_BATCH_BYTES` well below that (for example 200000).
+
+## Volume controls
+
+```php
+'channels' => [
+    'production' => [
+        'sampling' => ['debug' => 0.1, 'info' => 0.5],  // keep 10% of debug and half of info
+        'dedupe' => true,                               // fold repeats into "repeated N more time(s)"
+        'rate_limit' => 1000,                           // at most 1000 records per second per process
+    ],
+],
+```
+
+All three run before any processing, so dropped records cost almost nothing. Levels not listed under `sampling` are always kept. Folded repeats and records dropped by the rate limit are reported in summary records, so you always know something was left out.
+
+## Fallback files and replay
+
+Failed batches go to `storage/logs/logward-fallback-{destination}.log`, one file per destination. To send them again:
+
+```bash
+php artisan logward:replay datadog --dry-run   # count the lines
+php artisan logward:replay datadog
+```
+
+The file is moved aside first, so new failures start a fresh file while the replay runs. Nothing is deleted: the original is kept as `*.replayed-<time>`, and lines that still fail are written to `*.unsent-<time>`, which you can replay with `--file`.
+
+## Artisan commands
+
+| Command | What it does |
+| --- | --- |
+| `logward:test [channel]` | Sends one test record straight to every destination and reports each result |
+| `logward:status` | Shows each channel's settings, spool backlog, refused batches and fallback files |
+| `logward:ship` | Sends spooled batches (`--once`, `--max-time`, `--sleep`, `--channel`) |
+| `logward:replay {destination}` | Resends a fallback file (`--channel`, `--file`, `--dry-run`) |
+| `logward:key` | Creates an encryption or integrity key |
+| `logward:decrypt {path}` | Decrypts an encrypted log file |
+| `logward:verify {paths}` | Checks the hash chain of log files |
+
+`php artisan about` also lists each Logward channel.
+
 ## How it works
 
 ```
@@ -315,6 +406,7 @@ Log::info()
   → level check (records below the level stop here)
   → context fields → your processors → detail profile → PII redaction
   → JSON Lines formatter (once per record)
+  → gate: sampling, deduplication, rate limit (if enabled)
   → per destination: encryption, then hash chain (if enabled)
   → one buffer per destination (flushed by size, bytes, time, or end of request/job)
   → destination, or the fallback file if it fails
@@ -336,6 +428,9 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 | A network destination is down | Retries, then the fallback file; repeated failures pause the destination |
 | Part of a batch fails | Only the undelivered lines go to the fallback file |
 | Unknown `LOGWARD_STATE_STORE` | `ConfigurationException` when the channel is built |
+| Spool disk nearly full | Batches go to the fallback file instead |
+| Queue unreachable when dispatching | The batch goes to the fallback file |
+| A service refuses a spooled or queued batch | Moved to the spool's `failed` folder, or the fallback file in queue mode |
 
 ## Known limits
 
@@ -346,9 +441,11 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 * A batch that goes to the fallback file leaves a gap in the main file's chain. Include the fallback file when you verify.
 * Each encryption key is safe for about four billion lines. Rotate well before that.
 * Lost encryption keys mean unreadable logs. Back them up.
-* Network sends happen in the PHP process: at the end of each request (after the response is sent under PHP-FPM), after each queued job, and whenever a buffer fills. A buffer that fills mid request adds the send time to that request. Phase 4's spool and ship mode will move all network work to a separate worker.
+* In `direct` mode, network sends happen in the PHP process: at the end of each request (after the response is sent under PHP-FPM), after each queued job, and whenever a buffer fills. A buffer that fills mid request adds the send time to that request. Use `spool` or `queue` delivery to keep the network out of requests.
 * Azure Monitor and Datadog accept a request before indexing it. A successful response means accepted, not yet searchable.
-* Records in the fallback file are not resent automatically yet. Phase 4 adds a replay command.
+* Fallback files are not resent automatically; run `logward:replay` once the destination is healthy.
+* Sampling, deduplication and the rate limit work per PHP process. Under PHP-FPM each request starts fresh, so they mainly protect against floods within one request or job.
+* The spool keeps logs on local disk until shipped. They are redacted (if PII is on) but not encrypted unless the destination has `encrypt` on; the spool directory is created readable by its owner and group only.
 
 ## Testing
 
@@ -362,7 +459,7 @@ composer check   # Pint, Larastan and Pest
 1. **Core** (done): pipeline, redaction, profiles, local file destination
 2. **Security** (done): encrypted files (AES 256 GCM), key rotation, hash chain tamper evidence
 3. **Cloud destinations** (done): Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
-4. **Reliability**: queue mode, spool and ship, fallback replay and more Artisan tools
+4. **Reliability** (done): queue mode, spool and ship, fallback replay, volume controls, Artisan tools
 5. **Version 1.0**
 
 ## Contributing and security

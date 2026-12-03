@@ -11,13 +11,18 @@ use Throwable;
  * Last line of defence when a destination fails.
  *
  * Failed batches are appended, unchanged, to a local fallback file so they
- * can be replayed later. A short notice goes to PHP's error_log, rate
+ * can be replayed later with "logward:replay". When the path contains
+ * "{destination}", each destination gets its own file, so a replay sends
+ * lines only to the destination they were meant for.
+ * A short notice goes to PHP's error_log, rate
  * limited so a destination outage cannot flood stderr. Nothing in here ever
  * throws: if the fallback file also fails, the batch is dropped and the
  * notice says so.
  */
 final class FallbackWriter
 {
+    public const DESTINATION_PLACEHOLDER = '{destination}';
+
     /** Minimum seconds between two error_log notices from one process. */
     private const NOTICE_INTERVAL = 60.0;
 
@@ -29,7 +34,7 @@ final class FallbackWriter
     private readonly Closure $notifier;
 
     /**
-     * @param  string|null  $path  Fallback file, or null to only send notices.
+     * @param  string|null  $path  Fallback file, or null to only send notices. May contain "{destination}".
      * @param  (Closure(string): void)|null  $notifier  Defaults to error_log; injectable for tests.
      */
     public function __construct(
@@ -48,7 +53,8 @@ final class FallbackWriter
      */
     public function write(array $lines, string $destination, Throwable $reason): void
     {
-        $saved = $this->path !== null && $this->append(implode('', $lines));
+        $path = $this->path === null ? null : self::pathFor($this->path, $destination);
+        $saved = $path !== null && $this->append($path, implode('', $lines));
 
         $this->notify(sprintf(
             '[logward] destination "%s" failed (%s: %s). %d record(s) %s.',
@@ -56,7 +62,7 @@ final class FallbackWriter
             $reason::class,
             $reason->getMessage(),
             count($lines),
-            $saved ? 'written to '.$this->path : 'dropped',
+            $saved ? 'written to '.$path : 'dropped',
         ));
     }
 
@@ -69,14 +75,21 @@ final class FallbackWriter
         $this->notify(sprintf('[logward] a record was dropped (%s: %s).', $error::class, $error->getMessage()));
     }
 
-    private function append(string $payload): bool
+    /**
+     * The fallback file for one destination. Characters that could change
+     * the directory are replaced, so a destination name cannot escape it.
+     */
+    public static function pathFor(string $template, string $destination): string
     {
-        $path = $this->path;
+        return str_replace(
+            self::DESTINATION_PLACEHOLDER,
+            (string) preg_replace('/[^A-Za-z0-9_.\-]/', '_', $destination),
+            $template,
+        );
+    }
 
-        if ($path === null) {
-            return false;
-        }
-
+    private function append(string $path, string $payload): bool
+    {
         [$written] = Quietly::run(static function () use ($path, $payload): int|false {
             $directory = dirname($path);
 

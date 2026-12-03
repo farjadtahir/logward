@@ -98,3 +98,52 @@ it('explains how to fix a missing security key', function (string $flag, string 
     ['encrypt', 'LOGWARD_ENCRYPTION_KEY'],
     ['hash_chain', 'LOGWARD_INTEGRITY_KEY'],
 ]);
+
+it('compiles delivery, queue and volume settings', function (): void {
+    $config = logwardConfig('/tmp/logward.log', ['channels' => ['production' => [
+        'delivery' => 'queue',
+        'queue' => ['connection' => 'redis', 'queue' => 'logs', 'tries' => 3, 'backoff' => '10,60'],
+        'sampling' => ['debug' => 0.25, 'INFO' => '1'],
+        'rate_limit' => '500',
+        'dedupe' => true,
+    ]]]);
+
+    $settings = (new ConfigCompiler($config))->compile(['channel' => 'production']);
+
+    expect($settings->delivery)->toBe(Logward\Config\DeliveryMode::Queue)
+        ->and($settings->queue?->connection)->toBe('redis')
+        ->and($settings->queue?->backoff)->toBe([10, 60])
+        ->and($settings->queue?->backoffFor(1))->toBe(10)
+        ->and($settings->queue?->backoffFor(9))->toBe(60)
+        ->and($settings->gate->sampling)->toBe([Level::Debug->value => 0.25, Level::Info->value => 1.0])
+        ->and($settings->gate->rateLimit)->toBe(500)
+        ->and($settings->gate->dedupe)->toBeTrue()
+        ->and($settings->gate->isActive())->toBeTrue();
+});
+
+it('defaults to direct delivery with no volume controls', function (): void {
+    $settings = (new ConfigCompiler(logwardConfig('/tmp/logward.log')))->compile(['channel' => 'production']);
+
+    expect($settings->delivery)->toBe(Logward\Config\DeliveryMode::Direct)
+        ->and($settings->queue)->toBeNull()
+        ->and($settings->gate->isActive())->toBeFalse();
+});
+
+it('rejects bad delivery and volume settings', function (array $channel, string $message): void {
+    $compiler = new ConfigCompiler(logwardConfig('/tmp/logward.log', ['channels' => ['production' => $channel]]));
+
+    expect(fn () => $compiler->compile(['channel' => 'production']))->toThrow(ConfigurationException::class, $message);
+})->with([
+    'unknown delivery' => [['delivery' => 'carrier-pigeon'], 'channels.production.delivery'],
+    'sampling above 1' => [['sampling' => ['debug' => 2]], 'channels.production.sampling.debug'],
+    'sampling unknown level' => [['sampling' => ['loud' => 0.5]], 'channels.production.sampling.loud'],
+    'negative backoff' => [['delivery' => 'queue', 'queue' => ['backoff' => [-1]]], 'channels.production.queue.backoff'],
+]);
+
+it('compiles spool settings with a default path', function (): void {
+    $spool = (new ConfigCompiler(logwardConfig('/tmp/logward.log', ['spool' => ['min_free_mb' => 10]])))->spool('/var/spool/logward');
+
+    expect($spool->path)->toBe('/var/spool/logward')
+        ->and($spool->minFreeBytes)->toBe(10 * 1024 * 1024)
+        ->and($spool->directory('production', '../datadog'))->toBe('/var/spool/logward/production/.._datadog');
+});

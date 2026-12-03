@@ -13,6 +13,10 @@ use Throwable;
  * (a timeout, a lock, a 429 or 5xx) or whether the batch should go straight
  * to the fallback (bad credentials, a 400, a path that can never be written).
  *
+ * isRejected() means the service refused the payload itself (400, 413, 422
+ * or a line too large to ever send). Retrying cannot help, so spooled and
+ * queued batches move such lines aside instead of retrying them forever.
+ *
  * When only part of a batch failed, failedLines() lists exactly those lines,
  * so the fallback file receives them and nothing that was already delivered
  * is duplicated. Destinations never let this reach the host application:
@@ -30,6 +34,7 @@ final class DestinationException extends LogwardException
         ?Throwable $previous = null,
         private readonly ?int $status = null,
         private readonly ?array $failedLines = null,
+        private readonly bool $rejected = false,
     ) {
         parent::__construct($message, 0, $previous);
     }
@@ -40,12 +45,15 @@ final class DestinationException extends LogwardException
         bool $retryable = false,
         ?Throwable $previous = null,
         ?int $status = null,
+        bool $rejected = false,
     ): self {
         return new self(
             sprintf('Logward destination "%s" failed: %s', $destination, $reason),
             $retryable,
             $previous,
             $status,
+            null,
+            $rejected,
         );
     }
 
@@ -62,12 +70,18 @@ final class DestinationException extends LogwardException
             $cause,
             $cause->status(),
             $failedLines,
+            $cause->isRejected(),
         );
     }
 
     public function isRetryable(): bool
     {
         return $this->retryable;
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->rejected;
     }
 
     public function status(): ?int

@@ -5,15 +5,21 @@ declare(strict_types=1);
 namespace Logward\Channel;
 
 use DateTimeZone;
-use Illuminate\Contracts\Config\Repository;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Contracts\Container\Container;
 use Logward\Config\ChannelSettings;
-use Logward\Config\ConfigCompiler;
+use Logward\Config\DeliveryMode;
+use Logward\Config\QueueSettings;
+use Logward\Contracts\Destination;
+use Logward\Delivery\DestinationResolver;
+use Logward\Delivery\QueueDestination;
+use Logward\Delivery\SpoolDestination;
 use Logward\Destinations\DestinationRegistry;
 use Logward\Exceptions\ConfigurationException;
 use Logward\Formatters\JsonLinesFormatter;
 use Logward\Handlers\DestinationBuffer;
 use Logward\Handlers\LogwardHandler;
+use Logward\Handlers\RecordGate;
 use Logward\Processors\ContextProcessor;
 use Logward\Processors\DetailProfileProcessor;
 use Logward\Processors\ProcessorPipeline;
@@ -41,6 +47,7 @@ final class LogwardChannelFactory
     public function __construct(
         private readonly Container $app,
         private readonly DestinationRegistry $destinations,
+        private readonly DestinationResolver $resolver,
     ) {
         $this->handlers = new WeakMap;
     }
@@ -52,21 +59,26 @@ final class LogwardChannelFactory
      */
     public function __invoke(array $config): Logger
     {
-        $settings = $this->compiler()->compile($config);
+        $settings = $this->resolver->compiler()->compile($config);
         $fallback = new FallbackWriter($settings->fallbackPath);
 
         $buffers = [];
 
         foreach ($settings->destinations as $name => $destinationConfig) {
             $buffers[] = new DestinationBuffer(
-                $this->destinations->make($name, $destinationConfig),
+                $this->destinationFor($settings, $name, $destinationConfig),
                 $settings->buffer,
                 $fallback,
                 ($settings->security[$name] ?? new DestinationSecurity)->transformers(),
             );
         }
 
-        $handler = new LogwardHandler($buffers, $fallback, $settings->level);
+        $handler = new LogwardHandler(
+            $buffers,
+            $fallback,
+            $settings->level,
+            gate: $settings->gate->isActive() ? new RecordGate($settings->gate) : null,
+        );
         $handler->setFormatter(new JsonLinesFormatter);
         $handler->pushProcessor($this->pipeline($settings));
 
@@ -140,23 +152,35 @@ final class LogwardChannelFactory
         return $processor;
     }
 
-    private function compiler(): ConfigCompiler
+    /**
+     * The destination a buffer writes to. In queue and spool mode, network
+     * destinations are replaced by a stand in that hands the batch on;
+     * local files are always written directly.
+     *
+     * @param  array<string, mixed>  $config
+     *
+     * @throws ConfigurationException
+     */
+    private function destinationFor(ChannelSettings $settings, string $name, array $config): Destination
     {
-        /** @var Repository $config */
-        $config = $this->app->make('config');
+        $local = ($config['driver'] ?? null) === 'file';
 
-        $logward = $config->get('logward', []);
-        $appKey = $config->get('app.key');
+        if ($local || $settings->delivery === DeliveryMode::Direct) {
+            return $this->destinations->make($name, $config);
+        }
 
-        return new ConfigCompiler(
-            is_array($logward) ? $logward : [],
-            is_string($appKey) && $appKey !== '' ? $appKey : null,
-            $this->defaultFallbackPath(),
-        );
-    }
+        // Fail at startup, not at the first send, if the destination itself is misconfigured.
+        $this->destinations->make($name, $config)->close();
 
-    private function defaultFallbackPath(): ?string
-    {
-        return function_exists('storage_path') ? storage_path('logs/logward-fallback.log') : null;
+        if ($settings->delivery === DeliveryMode::Spool) {
+            $spool = $this->resolver->spool();
+
+            return new SpoolDestination($name, $spool->directory($settings->name, $name), $spool->minFreeBytes);
+        }
+
+        /** @var Dispatcher $bus */
+        $bus = $this->app->make(Dispatcher::class);
+
+        return new QueueDestination($name, $settings->name, $settings->queue ?? new QueueSettings, $bus);
     }
 }

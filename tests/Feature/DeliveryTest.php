@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Logward\Channel\LogwardChannelFactory;
+use Logward\Delivery\ShipLogBatch;
+use Logward\Delivery\SpoolShipper;
+use Logward\Destinations\DestinationRegistry;
+use Logward\Tests\Fakes\FakeHttpClient;
+use Logward\Transport\HttpResponse;
+
+/**
+ * A "secure" channel sending to Datadog through a fake client, with the given
+ * delivery mode, a temp spool and a per destination fallback file.
+ *
+ * @return array{spool: string, fallback: string}
+ */
+function useDelivery(FakeHttpClient $client, string $delivery, array $channel = []): array
+{
+    $directory = logwardTempDir();
+
+    config()->set('logward', logwardConfig('/tmp/unused.log', [
+        'pii' => ['enabled' => false],
+        'destinations' => ['datadog' => ['driver' => 'datadog', 'api_key' => 'dd-key', 'retry' => ['attempts' => 1]]],
+        'channels' => ['production' => array_replace([
+            'destinations' => ['datadog'],
+            'delivery' => $delivery,
+            'fallback' => ['path' => $directory.'/fallback-{destination}.log'],
+        ], $channel)],
+        'spool' => ['path' => $directory.'/spool', 'min_free_mb' => 0],
+    ]));
+    config()->set('logging.channels.secure', ['driver' => 'logward', 'channel' => 'production']);
+
+    app()->instance(DestinationRegistry::class, new DestinationRegistry(fakeHttp($client)));
+
+    return ['spool' => $directory.'/spool/production/datadog', 'fallback' => $directory.'/fallback-datadog.log'];
+}
+
+function flushLogward(): void
+{
+    app(LogwardChannelFactory::class)->flushAll();
+}
+
+it('spools batches in the request and ships them with logward:ship', function (): void {
+    $client = new FakeHttpClient;
+    ['spool' => $spool] = useDelivery($client, 'spool');
+
+    Log::channel('secure')->info('first');
+    Log::channel('secure')->info('second');
+    flushLogward();
+
+    expect($client->requests)->toBe([])
+        ->and(SpoolShipper::pendingFiles($spool))->toHaveCount(1);
+
+    $this->artisan('logward:ship', ['--once' => true])
+        ->expectsOutputToContain('[production/datadog] sent 2')
+        ->assertSuccessful();
+
+    expect(array_column(FakeHttpClient::records($client->requests[0]), 'message'))->toBe(['first', 'second'])
+        ->and(SpoolShipper::pendingFiles($spool))->toBe([]);
+});
+
+it('keeps spooled batches while the destination is down', function (): void {
+    $client = (new FakeHttpClient)->always(new HttpResponse(503));
+    ['spool' => $spool] = useDelivery($client, 'spool');
+
+    Log::channel('secure')->info('waiting');
+    flushLogward();
+
+    $this->artisan('logward:ship', ['--once' => true])->expectsOutputToContain('kept 1 for retry')->assertSuccessful();
+
+    expect(SpoolShipper::pendingFiles($spool))->toHaveCount(1);
+});
+
+it('says so when no channel spools', function (): void {
+    useDelivery(new FakeHttpClient, 'direct');
+
+    $this->artisan('logward:ship', ['--once' => true])->expectsOutputToContain('nothing to ship')->assertSuccessful();
+});
+
+it('pushes batches onto the configured queue', function (): void {
+    Queue::fake();
+    useDelivery(new FakeHttpClient, 'queue', ['queue' => ['connection' => 'redis', 'queue' => 'logs']]);
+
+    Log::channel('secure')->info('queued');
+    flushLogward();
+
+    Queue::assertPushedOn('logs', ShipLogBatch::class, function (ShipLogBatch $job): bool {
+        return $job->destination === 'datadog'
+            && $job->channel === 'production'
+            && $job->connection === 'redis'
+            && count($job->lines) === 1;
+    });
+});
+
+it('delivers a queued batch when the worker runs it', function (): void {
+    $client = new FakeHttpClient;
+    useDelivery($client, 'queue');
+
+    app()->call([new ShipLogBatch('production', 'datadog', [jsonLine(1)], 5), 'handle']);
+
+    expect($client->requests)->toHaveCount(1);
+});
+
+it('releases a queued batch with backoff after a temporary failure', function (): void {
+    useDelivery((new FakeHttpClient)->always(new HttpResponse(503)), 'queue', ['queue' => ['backoff' => [7, 60]]]);
+
+    $job = (new ShipLogBatch('production', 'datadog', [jsonLine(1)], 5))->withFakeQueueInteractions();
+    app()->call([$job, 'handle']);
+
+    $job->assertReleased(delay: 7);
+});
+
+it('queues only the undelivered lines after a partial failure', function (): void {
+    Bus::fake();
+    $client = (new FakeHttpClient)->push(new HttpResponse(202))->always(new HttpResponse(503));
+    useDelivery($client, 'queue');
+
+    $lines = array_map(jsonLine(...), range(1, 1500));
+    $job = (new ShipLogBatch('production', 'datadog', $lines, 5))->withFakeQueueInteractions();
+    app()->call([$job, 'handle']);
+
+    $job->assertNotReleased();
+    Bus::assertDispatched(ShipLogBatch::class, fn (ShipLogBatch $next): bool => $next->lines === array_slice($lines, 1000) && $next->tries === 4);
+});
+
+it('sends refused batches and last attempts to the fallback file without throwing', function (): void {
+    ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(400)), 'queue');
+
+    $job = (new ShipLogBatch('production', 'datadog', [jsonLine(1)], 5))->withFakeQueueInteractions();
+    app()->call([$job, 'handle']);
+
+    $job->assertNotReleased();
+    expect(file_get_contents($fallback))->toBe(jsonLine(1));
+});
+
+it('replays a fallback file and keeps the original', function (): void {
+    $client = new FakeHttpClient;
+    ['fallback' => $fallback] = useDelivery($client, 'direct');
+    file_put_contents($fallback, jsonLine(1).jsonLine(2));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog'])
+        ->expectsOutputToContain('Sent 2 line(s)')
+        ->assertSuccessful();
+
+    expect(is_file($fallback))->toBeFalse()
+        ->and(glob($fallback.'.replayed-*'))->toHaveCount(1)
+        ->and(FakeHttpClient::records($client->requests[0]))->toHaveCount(2);
+});
+
+it('writes lines that still fail during a replay to an unsent file', function (): void {
+    ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(503)), 'direct');
+    file_put_contents($fallback, jsonLine(1).jsonLine(2));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog'])
+        ->expectsOutputToContain('2 line(s) could not be sent')
+        ->assertFailed();
+
+    $unsent = glob($fallback.'.unsent-*');
+
+    expect($unsent)->toHaveCount(1)
+        ->and(file_get_contents($unsent[0]))->toBe(jsonLine(1).jsonLine(2));
+});
+
+it('counts lines in a dry run without sending', function (): void {
+    $client = new FakeHttpClient;
+    ['fallback' => $fallback] = useDelivery($client, 'direct');
+    file_put_contents($fallback, jsonLine(1).jsonLine(2).jsonLine(3));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog', '--dry-run' => true])
+        ->expectsOutputToContain('3 line(s)')
+        ->assertSuccessful();
+
+    expect($client->requests)->toBe([]);
+});
+
+it('tests every destination of a channel', function (): void {
+    $client = new FakeHttpClient;
+    useDelivery($client, 'spool');
+
+    $this->artisan('logward:test')->expectsOutputToContain('OK      datadog')->assertSuccessful();
+
+    expect(FakeHttpClient::records($client->requests[0])[0]['message'])->toBe('Logward test record from logward:test');
+});
+
+it('reports a failing destination in logward:test', function (): void {
+    useDelivery((new FakeHttpClient)->always(new HttpResponse(403, [], 'forbidden')), 'direct');
+
+    $this->artisan('logward:test')->expectsOutputToContain('FAILED  datadog')->assertFailed();
+});
+
+it('shows channel status and spool backlog', function (): void {
+    useDelivery(new FakeHttpClient, 'spool');
+
+    Log::channel('secure')->info('waiting');
+    flushLogward();
+
+    $this->artisan('logward:status')
+        ->expectsOutputToContain('production')
+        ->expectsOutputToContain('1 batch(es)')
+        ->assertSuccessful();
+});
+
+it('adds a section to artisan about', function (): void {
+    useDelivery(new FakeHttpClient, 'spool');
+
+    $this->artisan('about')->expectsOutputToContain('Logward')->assertSuccessful();
+});

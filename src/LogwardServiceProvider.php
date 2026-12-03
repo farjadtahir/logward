@@ -8,14 +8,20 @@ use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Foundation\Console\AboutCommand;
 use Illuminate\Log\LogManager;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Console\DecryptCommand;
 use Logward\Console\GenerateKeyCommand;
+use Logward\Console\ReplayCommand;
+use Logward\Console\ShipCommand;
+use Logward\Console\StatusCommand;
+use Logward\Console\TestCommand;
 use Logward\Console\VerifyCommand;
 use Logward\Contracts\StateStore;
+use Logward\Delivery\DestinationResolver;
 use Logward\Destinations\DestinationRegistry;
 use Logward\Exceptions\ConfigurationException;
 use Logward\State\CacheStore;
@@ -24,6 +30,7 @@ use Logward\Support\ConfigReader;
 use Logward\Transport\HostPolicy;
 use Logward\Transport\HttpDependencies;
 use Monolog\Logger;
+use Throwable;
 
 /**
  * Registers the "logward" log driver and the hooks that flush its buffers.
@@ -59,6 +66,7 @@ final class LogwardServiceProvider extends ServiceProvider
                 HostPolicy::allowing((new ConfigReader(is_array($logward) ? $logward : [], 'logward'))->stringList('allowed_hosts')),
             ));
         });
+        $this->app->singleton(DestinationResolver::class);
         $this->app->singleton(LogwardChannelFactory::class);
     }
 
@@ -73,7 +81,13 @@ final class LogwardServiceProvider extends ServiceProvider
                 GenerateKeyCommand::class,
                 DecryptCommand::class,
                 VerifyCommand::class,
+                ShipCommand::class,
+                ReplayCommand::class,
+                TestCommand::class,
+                StatusCommand::class,
             ]);
+
+            $this->registerAboutSection();
         }
 
         $this->callAfterResolving('log', static function (LogManager $log): void {
@@ -115,6 +129,37 @@ final class LogwardServiceProvider extends ServiceProvider
                 is_string($store) ? $store : get_debug_type($store),
             ), 0, $error);
         }
+    }
+
+    /**
+     * Adds a Logward section to "php artisan about".
+     */
+    private function registerAboutSection(): void
+    {
+        if (! class_exists(AboutCommand::class)) {
+            return;
+        }
+
+        AboutCommand::add('Logward', function (): array {
+            try {
+                $resolver = $this->app->make(DestinationResolver::class);
+                $section = [];
+
+                foreach ($resolver->compiler()->channelNames() as $channel) {
+                    $settings = $resolver->settings($channel);
+                    $section["Channel {$channel}"] = sprintf(
+                        '%s delivery, PII %s, to %s',
+                        $settings->delivery->value,
+                        $settings->redaction === null ? 'off' : $settings->redaction->mode->value,
+                        implode(', ', array_keys($settings->destinations)),
+                    );
+                }
+
+                return $section;
+            } catch (Throwable $error) {
+                return ['Config' => '<fg=red>'.$error->getMessage().'</>'];
+            }
+        });
     }
 
     private function registerFlushHooks(): void

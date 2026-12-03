@@ -208,6 +208,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Spool
+    |--------------------------------------------------------------------------
+    |
+    | Used by channels with delivery "spool". Batches wait in this directory
+    | until "php artisan logward:ship" sends them.
+    |
+    | min_free_mb         stop spooling (use the fallback file) below this much free disk
+    | ship_batch_records  most records the shipper sends per request cycle
+    |
+    */
+
+    'spool' => [
+        'path' => env('LOGWARD_SPOOL_PATH', storage_path('logward/spool')),
+        'min_free_mb' => (int) env('LOGWARD_SPOOL_MIN_FREE_MB', 512),
+        'ship_batch_records' => 1000,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Security keys
     |--------------------------------------------------------------------------
     |
@@ -251,7 +270,16 @@ return [
     |               flush_interval (seconds) flushes on the next record once elapsed.
     |               Buffers are also flushed at the end of every request, job
     |               and Octane tick.
-    | fallback      where failed batches are kept; false to only use error_log
+    | delivery      direct: send from the PHP process (default)
+    |               queue: push batches to a Laravel queue (see "queue")
+    |               spool: write batches to disk; run "php artisan logward:ship"
+    |               Local file destinations are always written directly.
+    | queue         connection, queue, tries and backoff (seconds) for queue delivery
+    | sampling      share of records kept per level, e.g. ['debug' => 0.1]
+    | rate_limit    most records per second per process (0 for no limit)
+    | dedupe        fold runs of identical records into one plus a count
+    | fallback      where failed batches are kept; "{destination}" gives each
+    |               destination its own file; false to only use error_log
     | context       static fields added to every record's extra
     | include_host  add the server host name, resolved at runtime
     | processors    invokable classes run before profile trimming and redaction
@@ -269,8 +297,18 @@ return [
                 'batch_bytes' => (int) env('LOGWARD_BATCH_BYTES', 262144),
                 'flush_interval' => (float) env('LOGWARD_FLUSH_INTERVAL', 2),
             ],
+            'delivery' => env('LOGWARD_DELIVERY', 'direct'),
+            'queue' => [
+                'connection' => env('LOGWARD_QUEUE_CONNECTION'),
+                'queue' => env('LOGWARD_QUEUE'),
+                'tries' => 5,
+                'backoff' => [5, 30, 120, 300],
+            ],
+            'sampling' => [],
+            'rate_limit' => (int) env('LOGWARD_RATE_LIMIT', 0),
+            'dedupe' => env('LOGWARD_DEDUPE', false),
             'fallback' => [
-                'path' => storage_path('logs/logward-fallback.log'),
+                'path' => storage_path('logs/logward-fallback-{destination}.log'),
             ],
             'context' => [
                 'app' => env('APP_NAME', 'laravel'),

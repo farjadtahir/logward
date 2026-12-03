@@ -116,6 +116,16 @@ final class ConfigReader
     }
 
     /**
+     * The raw section, for keys that are names rather than fixed options.
+     *
+     * @return array<mixed>
+     */
+    public function toArray(): array
+    {
+        return $this->config;
+    }
+
+    /**
      * A list of strings, given as an array or a comma separated string.
      *
      * @return list<string>

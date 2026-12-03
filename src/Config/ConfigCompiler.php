@@ -10,6 +10,7 @@ use Logward\Redaction\PatternLibrary;
 use Logward\Redaction\RedactionMode;
 use Logward\Security\DestinationSecurity;
 use Logward\Security\KeyRing;
+use Logward\Support\ConfigReader;
 use Logward\Support\Quietly;
 use Monolog\Level;
 
@@ -62,6 +63,8 @@ final class ConfigCompiler
 
         $path = "channels.{$channelName}";
         $destinations = $this->destinations($channel, $channelName, $path);
+        $reader = new ConfigReader($channel, $path);
+        $delivery = $this->delivery($reader);
 
         return new ChannelSettings(
             name: $channelName,
@@ -75,6 +78,101 @@ final class ConfigCompiler
             includeHost: $this->bool($channel, 'include_host', "{$path}.include_host", true),
             processors: $this->stringList($channel, 'processors', "{$path}.processors"),
             security: $this->security($destinations),
+            delivery: $delivery,
+            queue: $delivery === DeliveryMode::Queue ? $this->queue($reader->section('queue')) : null,
+            gate: $this->gate($reader),
+        );
+    }
+
+    /**
+     * The shared spool settings, used by channels in spool mode and by "logward:ship".
+     *
+     * @throws ConfigurationException
+     */
+    public function spool(?string $defaultPath = null): SpoolSettings
+    {
+        $reader = (new ConfigReader($this->config, 'logward'))->section('spool');
+
+        return new SpoolSettings(
+            path: $reader->nullableString('path') ?? $defaultPath ?? throw ConfigurationException::invalidValue('spool.path', 'a directory path', null),
+            minFreeBytes: $reader->int('min_free_mb', 512, 0) * 1024 * 1024,
+            shipBatchRecords: $reader->int('ship_batch_records', 1000, 1),
+        );
+    }
+
+    /**
+     * Names of the channels defined under "channels".
+     *
+     * @return list<string>
+     */
+    public function channelNames(): array
+    {
+        return array_map('strval', array_keys($this->map($this->config, 'channels', 'channels')));
+    }
+
+    private function delivery(ConfigReader $reader): DeliveryMode
+    {
+        $value = $reader->string('delivery', DeliveryMode::Direct->value);
+
+        return DeliveryMode::tryFrom($value)
+            ?? throw ConfigurationException::invalidValue($reader->path('delivery'), 'direct, queue or spool', $value);
+    }
+
+    private function queue(ConfigReader $reader): QueueSettings
+    {
+        $raw = $reader->toArray()['backoff'] ?? [];
+        $raw = is_string($raw) ? explode(',', $raw) : $raw;
+
+        if (! is_array($raw)) {
+            throw ConfigurationException::invalidValue($reader->path('backoff'), 'a list of whole seconds', $raw);
+        }
+
+        $backoff = [];
+
+        foreach ($raw as $seconds) {
+            $seconds = is_string($seconds) ? trim($seconds) : $seconds;
+
+            if (is_string($seconds) && preg_match('/^\d+$/', $seconds) === 1) {
+                $seconds = (int) $seconds;
+            }
+
+            if (! is_int($seconds) || $seconds < 0) {
+                throw ConfigurationException::invalidValue($reader->path('backoff'), 'a list of whole seconds', $seconds);
+            }
+
+            $backoff[] = $seconds;
+        }
+
+        return new QueueSettings(
+            connection: $reader->nullableString('connection'),
+            queue: $reader->nullableString('queue'),
+            tries: $reader->int('tries', 5, 1, 50),
+            backoff: $backoff === [] ? [5, 30, 120, 300] : $backoff,
+        );
+    }
+
+    private function gate(ConfigReader $reader): GateSettings
+    {
+        $sampling = [];
+
+        foreach ($reader->section('sampling')->toArray() as $levelName => $rate) {
+            $path = $reader->path("sampling.{$levelName}");
+
+            if (is_string($rate) && is_numeric($rate)) {
+                $rate = (float) $rate;
+            }
+
+            if ((! is_int($rate) && ! is_float($rate)) || $rate < 0 || $rate > 1) {
+                throw ConfigurationException::invalidValue($path, 'a number from 0 to 1', $rate);
+            }
+
+            $sampling[$this->level($levelName, $path)->value] = (float) $rate;
+        }
+
+        return new GateSettings(
+            sampling: $sampling,
+            rateLimit: $reader->int('rate_limit', 0, 0),
+            dedupe: $reader->bool('dedupe', false),
         );
     }
 

@@ -17,7 +17,9 @@ use Logward\Transport\PayloadChunker;
  * chunk is sent with retries. If a chunk fails, it and every chunk after it
  * are reported as failed lines, and nothing more is sent in this flush:
  * when one request fails the next one almost always does too, and stopping
- * keeps an outage from costing a full retry cycle per chunk.
+ * keeps an outage from costing a full retry cycle per chunk. The exception
+ * is a chunk the service refused (400, 413, 422): that is about the payload,
+ * so the remaining chunks are still sent.
  *
  * A 413 (payload too large) splits the chunk in half and tries each half,
  * down to single lines. Lines that can never fit are reported without
@@ -58,14 +60,22 @@ abstract class AbstractHttpDestination implements Destination
         $cause = $failed === [] ? null : DestinationException::deliveryFailed(
             $this->name,
             sprintf('%d line(s) exceed the %d byte request limit', count($failed), $this->maxBatchBytes()),
+            rejected: true,
         );
 
         foreach ($chunks as $index => $chunk) {
             try {
                 $this->sendChunk($chunk);
             } catch (DestinationException $error) {
-                $failed = array_merge($failed, $error->failedLines() ?? $chunk, ...array_slice($chunks, $index + 1));
+                $failed = array_merge($failed, $error->failedLines() ?? $chunk);
                 $cause = $error;
+
+                // A refused payload says nothing about the service's health, so keep going.
+                if ($error->isRejected()) {
+                    continue;
+                }
+
+                $failed = array_merge($failed, ...array_slice($chunks, $index + 1));
 
                 break;
             }
@@ -173,7 +183,7 @@ abstract class AbstractHttpDestination implements Destination
             }
 
             if (count($lines) === 1) {
-                throw DestinationException::deliveryFailed($this->name, 'a single line is larger than the service accepts', previous: $error, status: 413);
+                throw DestinationException::deliveryFailed($this->name, 'a single line is larger than the service accepts', previous: $error, status: 413, rejected: true);
             }
 
             $this->sendHalves($lines);

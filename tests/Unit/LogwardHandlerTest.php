@@ -115,3 +115,34 @@ it('flushes buffered lines on reset', function (): void {
     $logger->reset();
     expect($first->lines())->toHaveCount(1);
 });
+
+it('runs the gate before processing and drains its summaries on flush', function (): void {
+    $calls = 0;
+    $counter = function ($record) use (&$calls) {
+        $calls++;
+
+        return $record;
+    };
+
+    $fallback = new FallbackWriter(null, fn () => null);
+    $destination = new FakeDestination;
+    $handler = new LogwardHandler(
+        [new DestinationBuffer($destination, new BufferSettings(100, 1_000_000, 0), $fallback)],
+        $fallback,
+        Level::Info,
+        gate: new Logward\Handlers\RecordGate(new Logward\Config\GateSettings(dedupe: true)),
+    );
+    $handler->pushProcessor(new ProcessorPipeline([$counter]));
+    $logger = new Logger('test', [$handler]);
+
+    $logger->debug('below level');
+    $logger->info('same');
+    $logger->info('same');
+    $logger->info('same');
+    $logger->close();
+
+    $messages = array_map(fn (string $line): string => json_decode($line, true)['message'], $destination->lines());
+
+    expect($messages)->toBe(['same', 'Previous message repeated 2 more time(s): same'])
+        ->and($calls)->toBe(2);
+});
