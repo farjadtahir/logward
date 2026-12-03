@@ -4,7 +4,7 @@
 
 A secure, high volume log driver for Laravel. Logward redacts personal data before it leaves your app, lets you choose how much detail each channel keeps, and sends logs to the destinations you configure.
 
-> **Status:** Phases 1 to 4 are complete (core pipeline, encryption and tamper evidence, cloud destinations, delivery modes and volume controls). Version 1.0 follows once the live tests against Azure and Datadog are done.
+> **Status:** Version 1.0.0. Every feature is built and covered by automated tests and stress runs. The Azure Monitor and Datadog destinations follow the documented APIs but have not yet been verified against the live services. If you use either, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ## Features in this release
 
@@ -206,6 +206,8 @@ A channel can send to several destinations at once. Each has its own buffer, ret
 
 ### Azure Monitor Logs
 
+> Built to Microsoft's documented API and covered by automated tests, but not yet verified against a live Azure workspace. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+
 Logward uses the [Logs Ingestion API](https://learn.microsoft.com/azure/azure-monitor/logs/logs-ingestion-api-overview), not the retired HTTP Data Collector API.
 
 1. Create a custom table, for example `LogwardLogs_CL`, with the columns `TimeGenerated` (datetime), `Level` (string), `Channel` (string), `Message` (string), `Context` (dynamic) and `Extra` (dynamic).
@@ -269,6 +271,8 @@ Tokens are cached in your cache store and shared by all workers, and renewed fiv
 Azure limits each call to 1 MB and each DCR to 12,000 requests and 2 GB per minute. Logward keeps every call under 1 MB and gzips it, and backs off when Azure asks it to.
 
 ### Datadog
+
+> Built to Datadog's documented API and covered by automated tests, but not yet verified against a live Datadog account. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ```dotenv
 LOGWARD_DATADOG_API_KEY=...
@@ -465,7 +469,7 @@ On every pull request, CI benchmarks the base branch and the pull request on the
 2. **Security** (done): encrypted files (AES 256 GCM), key rotation, hash chain tamper evidence
 3. **Cloud destinations** (done): Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
 4. **Reliability** (done): queue mode, spool and ship, fallback replay, volume controls, Artisan tools
-5. **Version 1.0**
+5. **Version 1.0** (released): stable configuration and API; live verification of Azure Monitor and Datadog continues through user reports
 
 ## Support
 

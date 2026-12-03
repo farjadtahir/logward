@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.0.0 (2026-12-04)
+
+First stable release. The Azure Monitor and Datadog destinations are built to the documented APIs and covered by automated tests; live verification is pending.
+
 ### Added
 
 * PHPBench benchmarks for redaction, the record pipeline, encryption, the hash chain and delivery, with a pull request job that fails on a slowdown of more than 25% against the base branch.

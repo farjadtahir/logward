@@ -1,0 +1,77 @@
+name: Live test report
+description: Share how Logward worked against a real Azure Monitor or Datadog account
+title: "Live test: "
+labels: ["live test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing Logward against a live service. The steps are in [docs/live-testing.md](https://github.com/farjadtahir/logward/blob/main/docs/live-testing.md).
+        Never paste API keys, client secrets, tokens or personal data into this report.
+  - type: dropdown
+    id: destination
+    attributes:
+      label: Destination
+      options:
+        - Azure Monitor Logs
+        - Datadog
+        - Both
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Logward version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: PHP and Laravel versions
+      placeholder: "PHP 8.4, Laravel 13"
+    validations:
+      required: true
+  - type: dropdown
+    id: azure_auth
+    attributes:
+      label: Azure authentication
+      options:
+        - Not applicable
+        - Client secret
+        - Managed identity on App Service, Functions or Container Apps
+        - Managed identity on a VM or AKS
+  - type: input
+    id: datadog_site
+    attributes:
+      label: Datadog site
+      placeholder: "datadoghq.com, datadoghq.eu, us3.datadoghq.com..."
+  - type: dropdown
+    id: delivery
+    attributes:
+      label: Delivery mode
+      options:
+        - direct
+        - queue
+        - spool
+  - type: checkboxes
+    id: passed
+    attributes:
+      label: What worked
+      options:
+        - label: "php artisan logward:test reported OK for the destination"
+        - label: Records arrived with the right timestamp, level and message
+        - label: Context and extra fields arrived intact (Azure Context and Extra columns, or Datadog attributes)
+        - label: A large batch (thousands of records) arrived complete
+        - label: Bad credentials sent records to the fallback file without breaking the app
+        - label: After an outage, delivery resumed and nothing was duplicated
+  - type: textarea
+    id: problems
+    attributes:
+      label: Anything that failed or looked wrong
+      description: Include the output of logward:test or logward:status if relevant, with secrets removed.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Setup tips, surprises, or suggestions for the docs.

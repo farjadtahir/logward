@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -198,10 +199,13 @@ it('shows channel status and spool backlog', function (): void {
     Log::channel('secure')->info('waiting');
     flushLogward();
 
-    $this->artisan('logward:status')
-        ->expectsOutputToContain('production')
-        ->expectsOutputToContain('1 batch(es)')
-        ->assertSuccessful();
+    // Check the full output: Laravel 12 and 13 match table output differently in expectsOutputToContain.
+    $exitCode = Artisan::call('logward:status');
+    $output = Artisan::output();
+
+    expect($exitCode)->toBe(0)
+        ->and($output)->toContain('production')
+        ->and($output)->toContain('1 batch(es)');
 });
 
 it('adds a section to artisan about', function (): void {
