@@ -23,6 +23,19 @@ use Monolog\Level;
  */
 final class ConfigCompiler
 {
+    private const TOP_KEYS = ['profiles', 'pii', 'destinations', 'channels', 'security', 'allowed_hosts', 'state_store', 'spool'];
+
+    private const CHANNEL_KEYS = [
+        'level', 'profile', 'pii', 'destinations', 'delivery', 'queue', 'sampling', 'rate_limit',
+        'dedupe', 'buffer', 'fallback', 'context', 'include_host', 'processors',
+    ];
+
+    private const PROFILE_KEYS = ['context', 'extra', 'trace', 'trace_frames', 'max_message_bytes'];
+
+    private const PII_KEYS = ['enabled', 'mode', 'hash_key', 'replacement', 'key_match', 'max_depth', 'keys', 'allow', 'patterns', 'custom_patterns'];
+
+    private const KEY_RING_KEYS = ['key_id', 'key', 'previous_keys'];
+
     /** PSR log levels in order of severity. */
     private const LEVELS = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 
@@ -62,8 +75,17 @@ final class ConfigCompiler
         }
 
         $path = "channels.{$channelName}";
-        $destinations = $this->destinations($channel, $channelName, $path);
+        (new ConfigReader($this->config, 'logward'))->onlyKeys(self::TOP_KEYS);
         $reader = new ConfigReader($channel, $path);
+        $reader->onlyKeys(self::CHANNEL_KEYS);
+        $reader->section('buffer')->onlyKeys(['batch_size', 'batch_bytes', 'flush_interval']);
+        $reader->section('queue')->onlyKeys(['connection', 'queue', 'tries', 'backoff']);
+
+        if (is_array($channel['fallback'] ?? null)) {
+            $reader->section('fallback')->onlyKeys(['path']);
+        }
+
+        $destinations = $this->destinations($channel, $channelName, $path);
         $delivery = $this->delivery($reader);
 
         return new ChannelSettings(
@@ -92,6 +114,7 @@ final class ConfigCompiler
     public function spool(?string $defaultPath = null): SpoolSettings
     {
         $reader = (new ConfigReader($this->config, 'logward'))->section('spool');
+        $reader->onlyKeys(['path', 'min_free_mb', 'ship_batch_records']);
 
         return new SpoolSettings(
             path: $reader->nullableString('path') ?? $defaultPath ?? throw ConfigurationException::invalidValue('spool.path', 'a directory path', null),
@@ -225,6 +248,9 @@ final class ConfigCompiler
     {
         if (! array_key_exists($section, $this->keyRings)) {
             $security = $this->map($this->config, 'security', 'security', []);
+            $securityReader = new ConfigReader($security, 'security');
+            $securityReader->onlyKeys(['encryption', 'integrity']);
+            $securityReader->section($section)->onlyKeys(self::KEY_RING_KEYS);
 
             $this->keyRings[$section] = KeyRing::fromConfig(
                 $this->map($security, $section, "security.{$section}", []),
@@ -269,6 +295,7 @@ final class ConfigCompiler
         }
 
         $path = "profiles.{$name}";
+        (new ConfigReader($profile, $path))->onlyKeys(self::PROFILE_KEYS);
 
         return new DetailProfile(
             name: $name,
@@ -276,7 +303,7 @@ final class ConfigCompiler
             includeExtra: $this->bool($profile, 'extra', "{$path}.extra", true),
             includeTrace: $this->bool($profile, 'trace', "{$path}.trace", false),
             traceFrames: $this->int($profile, 'trace_frames', "{$path}.trace_frames", 20, 1),
-            maxMessageBytes: $this->int($profile, 'max_message_length', "{$path}.max_message_length", 0, 0),
+            maxMessageBytes: $this->int($profile, 'max_message_bytes', "{$path}.max_message_bytes", 0, 0),
         );
     }
 
@@ -286,6 +313,7 @@ final class ConfigCompiler
     private function redaction(array $channel, string $channelPath): ?RedactionSettings
     {
         $pii = $this->map($this->config, 'pii', 'pii');
+        (new ConfigReader($pii, 'pii'))->onlyKeys(self::PII_KEYS);
         $enabled = $this->bool($pii, 'enabled', 'pii.enabled', true);
 
         // A channel may switch PII off or on regardless of the global default.
@@ -394,18 +422,18 @@ final class ConfigCompiler
      */
     private function buffer(array $channel, string $channelPath): BufferSettings
     {
-        $transport = $this->map($channel, 'transport', "{$channelPath}.transport", []);
-        $path = "{$channelPath}.transport";
+        $buffer = $this->map($channel, 'buffer', "{$channelPath}.buffer", []);
+        $path = "{$channelPath}.buffer";
 
-        $interval = $transport['flush_interval'] ?? 2.0;
+        $interval = $buffer['flush_interval'] ?? 2.0;
 
         if ((! is_int($interval) && ! is_float($interval)) || $interval < 0) {
             throw ConfigurationException::invalidValue("{$path}.flush_interval", 'a number of seconds, 0 or more', $interval);
         }
 
         return new BufferSettings(
-            maxRecords: $this->int($transport, 'batch_size', "{$path}.batch_size", 100, 1),
-            maxBytes: $this->int($transport, 'batch_bytes', "{$path}.batch_bytes", 262_144, 1),
+            maxRecords: $this->int($buffer, 'batch_size', "{$path}.batch_size", 100, 1),
+            maxBytes: $this->int($buffer, 'batch_bytes', "{$path}.batch_bytes", 262_144, 1),
             flushIntervalSeconds: (float) $interval,
         );
     }

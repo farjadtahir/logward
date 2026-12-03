@@ -47,7 +47,7 @@ final class VerifyCommand extends Command
         $paths = $this->argument('paths');
 
         foreach (is_array($paths) ? $paths : [] as $path) {
-            if (! $this->feed($verifier, (string) $path)) {
+            if (! is_string($path) || ! $this->feed($verifier, $path)) {
                 return self::FAILURE;
             }
         }

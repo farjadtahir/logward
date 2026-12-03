@@ -58,6 +58,7 @@ final class AzureMonitorDestination extends AbstractHttpDestination
     public static function fromConfig(string $name, array $config, HttpDependencies $dependencies): self
     {
         $reader = new ConfigReader($config, "destinations.{$name}");
+        $reader->onlyKeys([...DestinationRegistry::COMMON_KEYS, ...HttpOptions::KEYS, 'endpoint', 'rule_id', 'stream', 'auth', 'tenant_id', 'client_id', 'client_secret', 'authority_host', 'audience']);
         $options = HttpOptions::fromConfig($reader, compressByDefault: true);
 
         $endpoint = rtrim($reader->string('endpoint'), '/');

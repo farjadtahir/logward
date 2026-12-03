@@ -13,7 +13,7 @@ use Logward\Contracts\Destination;
  * ShipLogBatch job and a queue worker sends it.
  *
  * Mind your queue driver's payload limit. Amazon SQS, for example, accepts
- * 256 KB per message, so keep the channel's transport.batch_bytes well
+ * 256 KB per message, so keep the channel's buffer.batch_bytes well
  * under that.
  */
 final class QueueDestination implements Destination

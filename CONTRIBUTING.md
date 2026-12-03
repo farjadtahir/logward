@@ -13,6 +13,8 @@ composer check
 
 `composer check` runs Pint (code style), Larastan (static analysis at the highest level) and Pest. Pull requests need all three to pass.
 
+`composer bench` runs the PHPBench benchmarks in `benchmarks/`. On every pull request, CI benchmarks the base branch and the pull request on the same machine and fails if any benchmark gets more than 25% slower. Add a benchmark when you change code that runs for every log record.
+
 ## Standards
 
 * Every PHP file starts with `declare(strict_types=1);` and uses typed properties, parameters and returns.

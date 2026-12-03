@@ -43,7 +43,8 @@
         "laravel/pint": "^1.18",
         "orchestra/testbench": "^10.0 || ^11.0",
         "pestphp/pest": "^3.0 || ^4.0",
-        "pestphp/pest-plugin-laravel": "^3.0 || ^4.0"
+        "pestphp/pest-plugin-laravel": "^3.0 || ^4.0",
+        "phpbench/phpbench": "^1.4"
     },
     "autoload": {
         "psr-4": {
@@ -52,7 +53,8 @@
     },
     "autoload-dev": {
         "psr-4": {
-            "Logward\\Tests\\": "tests/"
+            "Logward\\Tests\\": "tests/",
+            "Logward\\Benchmarks\\": "benchmarks/"
         }
     },
     "extra": {
@@ -71,7 +73,8 @@
             "@lint",
             "@analyse",
             "@test"
-        ]
+        ],
+        "bench": "phpbench run --report=aggregate"
     },
     "config": {
         "sort-packages": true,

@@ -131,7 +131,8 @@ final class ShipCommand extends Command
      */
     private function targets(DestinationResolver $resolver): array
     {
-        $only = array_values(array_filter((array) $this->option('channel'), 'is_string'));
+        $option = $this->option('channel');
+        $only = is_array($option) ? array_values(array_filter($option, 'is_string')) : [];
         $channels = $only !== [] ? $only : $resolver->compiler()->channelNames();
         $targets = [];
 

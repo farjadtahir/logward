@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+* PHPBench benchmarks for redaction, the record pipeline, encryption, the hash chain and delivery, with a pull request job that fails on a slowdown of more than 25% against the base branch.
+* Unknown keys in any built in config section are rejected, with the closest valid key suggested.
+* Full configuration reference in `docs/configuration.md`.
+* Ko-fi support link and GitHub `FUNDING.yml`.
 * Delivery modes per channel: `direct`, `queue` (ShipLogBatch job that never throws) and `spool` (atomic batch files sent by `logward:ship`, with locking and a failed folder for refused lines).
 * Volume controls per channel: per level sampling, folding of repeated records, and a per process rate limit, each reported through summary records.
 * Per destination fallback files via a `{destination}` placeholder, now the default path.
@@ -38,4 +42,6 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Changed
 
+* The profile option `max_message_length` is now `max_message_bytes`, because the limit is in bytes.
+* The channel section `transport` is now `buffer`; its keys are unchanged.
 * The default fallback file is now `storage/logs/logward-fallback-{destination}.log`, one per destination. A fixed `fallback.path` in your config keeps working as before.

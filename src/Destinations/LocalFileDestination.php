@@ -7,6 +7,7 @@ namespace Logward\Destinations;
 use Logward\Contracts\Destination;
 use Logward\Exceptions\ConfigurationException;
 use Logward\Exceptions\DestinationException;
+use Logward\Support\ConfigReader;
 use Logward\Support\Quietly;
 
 /**
@@ -61,6 +62,7 @@ final class LocalFileDestination implements Destination
     public static function fromConfig(string $name, array $config): self
     {
         $prefix = "destinations.{$name}";
+        (new ConfigReader($config, $prefix))->onlyKeys([...DestinationRegistry::COMMON_KEYS, 'path', 'rotation', 'retention_days', 'permission', 'locking']);
         $path = $config['path'] ?? null;
 
         if (! is_string($path) || ! self::isAbsolutePath($path) || str_contains($path, "\0")) {

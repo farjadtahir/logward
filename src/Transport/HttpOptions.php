@@ -11,6 +11,9 @@ use Logward\Support\ConfigReader;
  */
 final class HttpOptions
 {
+    /** Keys every network destination accepts on top of its own. */
+    public const KEYS = ['timeout', 'connect_timeout', 'compress', 'compression_level', 'retry', 'circuit'];
+
     public function __construct(
         public readonly float $timeout = 5.0,
         public readonly float $connectTimeout = 2.0,
@@ -28,7 +31,9 @@ final class HttpOptions
     public static function fromConfig(ConfigReader $config, bool $compressByDefault): self
     {
         $retry = $config->section('retry');
+        $retry->onlyKeys(['attempts', 'base_delay_ms', 'max_delay_ms']);
         $circuit = $config->section('circuit');
+        $circuit->onlyKeys(['threshold', 'cooldown']);
 
         return new self(
             timeout: $config->float('timeout', 5.0, 0.1),

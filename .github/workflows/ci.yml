@@ -44,3 +44,36 @@ jobs:
       - run: composer require "illuminate/support:${{ matrix.laravel }}" "illuminate/contracts:${{ matrix.laravel }}" --no-interaction --no-update
       - run: composer update --prefer-dist --no-interaction --no-progress
       - run: vendor/bin/pest
+
+  benchmarks:
+    name: Performance regression check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      # Both runs happen on this one machine, so the comparison is fair even
+      # though shared CI runners vary in speed from job to job.
+      - name: Benchmark the base branch
+        run: |
+          git checkout --quiet "${{ github.event.pull_request.base.sha }}"
+          if [ -f phpbench.json ]; then
+            composer update --prefer-dist --no-interaction --no-progress
+            vendor/bin/phpbench run --tag=base --progress=none --iterations=10
+            touch "$RUNNER_TEMP/has-baseline"
+          fi
+      - name: Compare this pull request with the base branch
+        run: |
+          git checkout --quiet "${{ github.event.pull_request.head.sha }}"
+          composer update --prefer-dist --no-interaction --no-progress
+          if [ -f "$RUNNER_TEMP/has-baseline" ]; then
+            vendor/bin/phpbench run --ref=base --report=aggregate --iterations=10 \
+              --assert="mode(variant.time.avg) <= mode(baseline.time.avg) +/- 25%"
+          else
+            vendor/bin/phpbench run --report=aggregate --iterations=10
+          fi

@@ -30,6 +30,33 @@ final class ConfigurationException extends LogwardException
         ));
     }
 
+    /**
+     * A key that this section does not have, usually a typo. The closest
+     * valid key is suggested when there is one.
+     *
+     * @param  list<string>  $known
+     */
+    public static function unknownKey(string $path, string $key, array $known): self
+    {
+        $suggestion = null;
+        $best = PHP_INT_MAX;
+
+        foreach ($known as $candidate) {
+            $distance = levenshtein(strtolower($key), $candidate);
+
+            if ($distance < $best) {
+                $best = $distance;
+                $suggestion = $candidate;
+            }
+        }
+
+        $hint = $suggestion !== null && $best <= max(2, intdiv(strlen($key), 3))
+            ? sprintf(' Did you mean "%s"?', $suggestion)
+            : sprintf(' Valid keys: %s.', implode(', ', $known));
+
+        return new self(sprintf('Logward config "%s" has an unknown key "%s".%s', $path, $key, $hint));
+    }
+
     public static function unknownChannel(string $channel): self
     {
         return new self(sprintf(

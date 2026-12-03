@@ -59,6 +59,7 @@ final class DatadogDestination extends AbstractHttpDestination
     public static function fromConfig(string $name, array $config, HttpDependencies $dependencies): self
     {
         $reader = new ConfigReader($config, "destinations.{$name}");
+        $reader->onlyKeys([...DestinationRegistry::COMMON_KEYS, ...HttpOptions::KEYS, 'api_key', 'site', 'service', 'source', 'tags', 'hostname']);
         $options = HttpOptions::fromConfig($reader, compressByDefault: true);
         $site = strtolower($reader->string('site', 'datadoghq.com'));
 

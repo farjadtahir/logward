@@ -83,7 +83,7 @@ final class CurlHttpClient implements HttpClient
         }
 
         /** @var array<string, string> $headers */
-        return new HttpResponse((int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $headers, $body);
+        return new HttpResponse(curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $headers, $body);
     }
 
     public function close(): void

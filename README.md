@@ -1,5 +1,7 @@
 # Logward
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/B5Y52BKCTP)
+
 A secure, high volume log driver for Laravel. Logward redacts personal data before it leaves your app, lets you choose how much detail each channel keeps, and sends logs to the destinations you configure.
 
 > **Status:** Phases 1 to 4 are complete (core pipeline, encryption and tamper evidence, cloud destinations, delivery modes and volume controls). Version 1.0 follows once the live tests against Azure and Datadog are done.
@@ -72,7 +74,7 @@ which writes:
 
 ## Configuration
 
-Everything lives in `config/logward.php`, and the published file explains each option. The main sections are:
+Everything lives in `config/logward.php`, and the published file explains each option. [docs/configuration.md](docs/configuration.md) lists every key with its type, default and environment variable. Logward checks the whole file when a channel starts, and an unknown key (usually a typo) stops the channel with a message that suggests the right one. The main sections are:
 
 | Section | What it controls |
 | --- | --- |
@@ -452,7 +454,10 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 ```bash
 composer install
 composer check   # Pint, Larastan and Pest
+composer bench   # PHPBench benchmarks
 ```
+
+On every pull request, CI benchmarks the base branch and the pull request on the same machine and fails if anything gets more than 25% slower.
 
 ## Roadmap
 
@@ -461,6 +466,12 @@ composer check   # Pint, Larastan and Pest
 3. **Cloud destinations** (done): Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
 4. **Reliability** (done): queue mode, spool and ship, fallback replay, volume controls, Artisan tools
 5. **Version 1.0**
+
+## Support
+
+Logward is free and open source. If it saves you time, you can support its development on Ko-fi:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/B5Y52BKCTP)
 
 ## Contributing and security
 

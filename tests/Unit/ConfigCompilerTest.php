@@ -52,7 +52,7 @@ it('rejects invalid configuration with a precise message', function (array $over
     'bad mode' => [['pii' => ['mode' => 'shred']], ['channel' => 'production'], 'pii.mode'],
     'bad pattern' => [['pii' => ['patterns' => ['passport']]], ['channel' => 'production'], 'pii.patterns'],
     'bad regex' => [['pii' => ['custom_patterns' => ['ref' => '/[unclosed/']]], ['channel' => 'production'], 'pii.custom_patterns.ref'],
-    'bad batch size' => [['channels' => ['production' => ['transport' => ['batch_size' => 0]]]], ['channel' => 'production'], 'transport.batch_size'],
+    'bad batch size' => [['channels' => ['production' => ['buffer' => ['batch_size' => 0]]]], ['channel' => 'production'], 'buffer.batch_size'],
     'bad key match' => [['pii' => ['key_match' => 'fuzzy']], ['channel' => 'production'], 'pii.key_match'],
 ]);
 
@@ -146,4 +146,29 @@ it('compiles spool settings with a default path', function (): void {
     expect($spool->path)->toBe('/var/spool/logward')
         ->and($spool->minFreeBytes)->toBe(10 * 1024 * 1024)
         ->and($spool->directory('production', '../datadog'))->toBe('/var/spool/logward/production/.._datadog');
+});
+
+it('rejects unknown keys and suggests the closest one', function (array $overrides, string $message): void {
+    $compiler = new ConfigCompiler(logwardConfig('/tmp/logward.log', $overrides));
+
+    expect(fn () => $compiler->compile(['channel' => 'production']))->toThrow(ConfigurationException::class, $message);
+})->with([
+    'top level' => [['chanels' => []], '"logward" has an unknown key "chanels". Did you mean "channels"?'],
+    'channel' => [['channels' => ['production' => ['include_hostname' => true]]], 'Did you mean "include_host"?'],
+    'buffer' => [['channels' => ['production' => ['buffer' => ['batch_sise' => 10]]]], 'Did you mean "batch_size"?'],
+    'profile' => [['profiles' => ['standard' => ['traces' => true]]], 'Did you mean "trace"?'],
+    'pii' => [['pii' => ['pattern' => ['email']]], 'Did you mean "patterns"?'],
+    'unrelated name lists the valid keys' => [['channels' => ['production' => ['colour' => 'blue']]], 'Valid keys: level, profile'],
+]);
+
+it('rejects unknown keys in built in destinations but not in custom ones', function (): void {
+    expect(fn () => Logward\Destinations\LocalFileDestination::fromConfig('local', ['path' => '/tmp/a.log', 'retension_days' => 3]))
+        ->toThrow(ConfigurationException::class, 'Did you mean "retention_days"?')
+        ->and(fn () => Logward\Destinations\DatadogDestination::fromConfig('datadog', ['api_key' => 'k', 'retry' => ['attempt' => 2]], fakeHttp(new Logward\Tests\Fakes\FakeHttpClient)))
+        ->toThrow(ConfigurationException::class, 'destinations.datadog.retry" has an unknown key "attempt". Did you mean "attempts"?');
+
+    $registry = new Logward\Destinations\DestinationRegistry;
+    $registry->extend('custom', fn (string $name, array $config) => new Logward\Tests\Fakes\FakeDestination($name));
+
+    expect($registry->make('kafka', ['driver' => 'custom', 'brokers' => 'a,b'])->name())->toBe('kafka');
 });

@@ -91,3 +91,11 @@ it('falls back to the emergency logger instead of crashing on bad config', funct
 
     Log::channel('secure')->info('still works');
 })->throwsNoExceptions();
+
+it('accepts every key in the shipped config file', function (): void {
+    $config = require __DIR__.'/../../config/logward.php';
+
+    $settings = (new Logward\Config\ConfigCompiler($config, 'app-key'))->compile(['channel' => 'production']);
+
+    expect($settings->name)->toBe('production');
+});

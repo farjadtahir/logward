@@ -116,6 +116,23 @@ final class ConfigReader
     }
 
     /**
+     * Reject keys this section does not define, so a typo fails loudly at
+     * startup instead of silently falling back to a default.
+     *
+     * @param  list<string>  $known
+     *
+     * @throws ConfigurationException
+     */
+    public function onlyKeys(array $known): void
+    {
+        foreach (array_keys($this->config) as $key) {
+            if (! in_array($key, $known, true)) {
+                throw ConfigurationException::unknownKey($this->prefix, (string) $key, $known);
+            }
+        }
+    }
+
+    /**
      * The raw section, for keys that are names rather than fixed options.
      *
      * @return array<mixed>

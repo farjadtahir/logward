@@ -33,7 +33,7 @@ return [
     | extra               keep fields added by processors (app, env, host...)
     | trace               keep exception stack traces (frame arguments are never kept)
     | trace_frames        how many frames to keep when trace is on
-    | max_message_length  message cap in bytes, 0 for no cap
+    | max_message_bytes   message cap in bytes, 0 for no cap
     |
     */
 
@@ -42,21 +42,21 @@ return [
             'context' => false,
             'extra' => false,
             'trace' => false,
-            'max_message_length' => 1024,
+            'max_message_bytes' => 1024,
         ],
         'standard' => [
             'context' => true,
             'extra' => true,
             'trace' => true,
             'trace_frames' => 15,
-            'max_message_length' => 8192,
+            'max_message_bytes' => 8192,
         ],
         'full' => [
             'context' => true,
             'extra' => true,
             'trace' => true,
             'trace_frames' => 50,
-            'max_message_length' => 0,
+            'max_message_bytes' => 0,
         ],
     ],
 
@@ -266,7 +266,7 @@ return [
     |
     | level         minimum level; the logging.php "level" wins when set
     | pii           true or false to override pii.enabled, null to inherit
-    | transport     batch_size and batch_bytes flush the buffer when reached;
+    | buffer        batch_size and batch_bytes flush the buffer when reached;
     |               flush_interval (seconds) flushes on the next record once elapsed.
     |               Buffers are also flushed at the end of every request, job
     |               and Octane tick.
@@ -292,7 +292,7 @@ return [
             'profile' => env('LOGWARD_PROFILE', 'standard'),
             'pii' => null,
             'destinations' => ['local'],
-            'transport' => [
+            'buffer' => [
                 'batch_size' => (int) env('LOGWARD_BATCH_SIZE', 100),
                 'batch_bytes' => (int) env('LOGWARD_BATCH_BYTES', 262144),
                 'flush_interval' => (float) env('LOGWARD_FLUSH_INTERVAL', 2),

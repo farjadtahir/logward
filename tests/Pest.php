@@ -75,8 +75,8 @@ function logwardConfig(string $logPath, array $overrides = []): array
 {
     return array_replace_recursive([
         'profiles' => [
-            'standard' => ['context' => true, 'extra' => true, 'trace' => false, 'max_message_length' => 0],
-            'minimal' => ['context' => false, 'extra' => false, 'trace' => false, 'max_message_length' => 20],
+            'standard' => ['context' => true, 'extra' => true, 'trace' => false, 'max_message_bytes' => 0],
+            'minimal' => ['context' => false, 'extra' => false, 'trace' => false, 'max_message_bytes' => 20],
         ],
         'pii' => [
             'enabled' => true,
@@ -91,7 +91,7 @@ function logwardConfig(string $logPath, array $overrides = []): array
             'production' => [
                 'profile' => 'standard',
                 'destinations' => ['local'],
-                'transport' => ['batch_size' => 100, 'flush_interval' => 0],
+                'buffer' => ['batch_size' => 100, 'flush_interval' => 0],
                 'fallback' => false,
                 'context' => ['app' => 'testing'],
                 'include_host' => false,

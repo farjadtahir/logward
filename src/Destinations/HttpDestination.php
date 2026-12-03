@@ -53,6 +53,7 @@ final class HttpDestination extends AbstractHttpDestination
     public static function fromConfig(string $name, array $config, HttpDependencies $dependencies): self
     {
         $reader = new ConfigReader($config, "destinations.{$name}");
+        $reader->onlyKeys([...DestinationRegistry::COMMON_KEYS, ...HttpOptions::KEYS, 'url', 'format', 'headers', 'signing_secret', 'max_batch_bytes', 'max_batch_records']);
         $options = HttpOptions::fromConfig($reader, compressByDefault: false);
 
         $url = $reader->string('url');

@@ -21,6 +21,9 @@ use Logward\Transport\HttpDependencies;
  */
 final class DestinationRegistry
 {
+    /** Keys every destination may have, whatever its driver. */
+    public const COMMON_KEYS = ['driver', 'encrypt', 'hash_chain'];
+
     /** @var array<string, Closure(string, array<string, mixed>): Destination> */
     private array $factories = [];
 
