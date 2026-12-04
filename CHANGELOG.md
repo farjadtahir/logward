@@ -4,15 +4,22 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.2.0 (2026-12-04)
+
 ### Added
 
 * Elasticsearch and OpenSearch destination (`driver` `elasticsearch` or `opensearch`) through the bulk API: `create` actions for data streams and plain indices, `timestamp` renamed to `@timestamp`, per document results read so only failed lines are reported (429 and 5xx retryable, other errors refused), API key or basic auth, and an optional ingest pipeline.
 * Grafana Loki destination (`driver` `loki`), for self hosted Loki and Grafana Cloud: lines are pushed unchanged so `| json` reads every field, grouped into streams by fixed labels plus `level` and `channel`; listed extra fields can go as structured metadata (Loki 3); basic auth, bearer token and `X-Scope-OrgID` tenants are supported.
 * `allow_http` on the `elasticsearch`, `loki` and `http` destinations, to allow plain http to a host on a private network. Every other destination stays HTTPS only, and plain http still needs no option for localhost.
-
 * `fallback.encrypt` (`LOGWARD_FALLBACK_ENCRYPT`): failed batches are written encrypted to `<fallback path>.enc`. `logward:replay` reads plain and encrypted files, decrypts only in memory and puts lines that still fail back encrypted; lines that cannot be decrypted are moved to `*.enc.undecryptable` so they cannot block the rest. `logward:status` lists both files.
 * Datadog: records with an OpenTelemetry trace id from request correlation get `dd.trace_id` and `dd.span_id` (unsigned decimal of the low 64 bits), so Datadog links them to their traces.
-* README: the Azure Monitor DCR example adds `RequestId`, `TraceId` and `SpanId` columns, and explains joining with Application Insights on `OperationId`.
+* Docs: the Azure Monitor DCR example adds `RequestId`, `TraceId` and `SpanId` columns, and explains joining with Application Insights on `OperationId`.
+
+### Changed
+
+* The README is reorganised around a quick start and examples, and the detailed guides moved to `docs/`: destinations, security, delivery and known limits.
 
 ## 1.1.0 (2026-12-04)
 

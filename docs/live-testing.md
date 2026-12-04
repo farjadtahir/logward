@@ -4,7 +4,7 @@ The automated tests use a fake HTTP client. Before a release, run these checks a
 
 ## Azure Monitor Logs
 
-1. Create the table, DCR and role assignment from the README.
+1. Create the table, DCR and role assignment from the [Azure Monitor guide](destinations.md#azure-monitor-logs).
 2. Point a channel at the `azure` destination with a client secret and log 10 records. Within a few minutes, query `LogwardLogs_CL | take 10` and confirm `TimeGenerated`, `Level`, `Message`, `Context` and `Extra` are filled.
 3. Log a record with a `context` value over 64 KB and confirm it arrives truncated, not rejected.
 4. Send 50,000 records in one process and confirm all arrive (`LogwardLogs_CL | count`).
