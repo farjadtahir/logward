@@ -2,6 +2,19 @@
 
 The automated tests use a fake HTTP client. Before a release, run these checks against real accounts. Record the date, the Logward version and the result next to each one.
 
+## Loki and Elasticsearch, on your machine
+
+Both run locally in Docker, so they can be checked for free:
+
+```bash
+composer install
+tools/live/run-local.sh          # add --keep to leave the containers running
+```
+
+The script starts Loki and Elasticsearch, sends records through Logward's real destinations over HTTP, reads them back, and removes the containers. It checks that records arrive intact, that labels, structured metadata and `| json` work in Loki, that `@timestamp` and the data stream work in Elasticsearch, and that a mapping conflict refuses only the conflicting document. It also reports how Loki treats a push that mixes a too old entry with a valid one, which decides whether the related known limit applies. It exits with 1 if any check fails.
+
+Set `LOKI_IMAGE` or `ELASTIC_IMAGE` to test other versions.
+
 ## Azure Monitor Logs
 
 1. Create the table, DCR and role assignment from the [Azure Monitor guide](destinations.md#azure-monitor-logs).

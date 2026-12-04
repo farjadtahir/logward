@@ -68,8 +68,13 @@ final class DestinationException extends LogwardException
      */
     public static function partial(string $destination, array $failedLines, self $cause): self
     {
+        // A partial failure wrapped again on its way up keeps one prefix, not two.
+        $reason = $cause->failedLines() !== null && $cause->getPrevious() instanceof self
+            ? $cause->getPrevious()->getMessage()
+            : $cause->getMessage();
+
         return new self(
-            sprintf('Logward destination "%s" delivered part of a batch; %d line(s) failed: %s', $destination, count($failedLines), $cause->getMessage()),
+            sprintf('Logward destination "%s" delivered part of a batch; %d line(s) failed: %s', $destination, count($failedLines), $reason),
             $cause->isRetryable(),
             $cause,
             $cause->status(),

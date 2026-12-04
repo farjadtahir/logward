@@ -14,7 +14,7 @@
   <b>Redact personal data, encrypt logs at rest, and ship them to Datadog, CloudWatch, Azure Monitor, Elasticsearch, Splunk, Loki or any HTTP endpoint, without slowing your app down.</b>
 </p>
 
-> **Status:** version 1.3.0. Every feature is covered by automated tests and stress runs. The Azure Monitor, CloudWatch, Datadog, Elasticsearch, OpenSearch, Splunk and Loki destinations follow each service's documented API but have not yet been verified against the live services. If you use one, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+> **Status:** version 1.3.0. Every feature is covered by automated tests and stress runs. Elasticsearch and Loki are also verified against real servers ([how](docs/live-testing.md#loki-and-elasticsearch-on-your-machine)). Azure Monitor, CloudWatch, Datadog, OpenSearch and Splunk follow each service's documented API but have not yet been verified against the live services. If you use one, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ## Contents
 

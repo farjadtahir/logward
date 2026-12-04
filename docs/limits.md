@@ -13,4 +13,4 @@ What Logward does not do, or does only partly. Each limit is stated as it stands
 * Azure Monitor and Datadog accept a request before indexing it. A successful response means accepted, not yet searchable.
 * Fallback files are replayed automatically only when `LOGWARD_REPLAY_SCHEDULE` is on; otherwise run `logward:replay`.
 * Deduplication folds repeats within one PHP process; it does not compare records across workers.
-* Loki can store the valid entries of a push and refuse the rest with a 400 (for example entries older than its limit). Logward then treats the whole request as refused and keeps it in the fallback file, so replaying it can store the accepted entries a second time.
+* Loki stores the valid entries of a push and refuses the rest with a 400 (for example entries older than its limit; confirmed against a real Loki server). Logward then treats the whole request as refused and keeps it in the fallback file, so replaying it can store the accepted entries a second time.

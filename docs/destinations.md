@@ -160,7 +160,7 @@ Records arrive with `ddsource`, `service`, `hostname` and `ddtags` set. Records 
 
 ## Elasticsearch and OpenSearch
 
-> Built to the documented bulk API and covered by automated tests, but not yet verified against a live cluster. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+> Verified against Elasticsearch 9.3.2 on 4 December 2026 with [`tools/live/run-local.sh`](live-testing.md#loki-and-elasticsearch-on-your-machine): records, `@timestamp`, data streams and per document failures all behaved as described here. OpenSearch is not yet verified; please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ```dotenv
 LOGWARD_ELASTICSEARCH_URL=https://my-deployment.es.us-east-1.aws.elastic.cloud
@@ -250,7 +250,7 @@ Indexer acknowledgment is not supported: with it on, HEC asks for a channel id t
 
 ## Grafana Loki
 
-> Built to Loki's documented push API and covered by automated tests, but not yet verified against a live Loki server. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+> Verified against the `grafana/loki:latest` image on 4 December 2026 with [`tools/live/run-local.sh`](live-testing.md#loki-and-elasticsearch-on-your-machine): records, labels, `| json` and structured metadata all behaved as described here. Grafana Cloud is not yet verified; please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ```dotenv
 # Grafana Cloud: the Loki URL, user id and an access policy token with logs:write

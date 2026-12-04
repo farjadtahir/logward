@@ -4,7 +4,13 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+* `tools/live/run-local.sh`: starts Loki and Elasticsearch in Docker, sends records through the real destinations and checks what each server stored. The Loki and Elasticsearch destinations are now verified against real servers with it.
+
+### Fixed
+
+* A partial failure that passed through two layers repeated "delivered part of a batch" in its message.
 
 ## 1.3.0 (2026-12-04)
 

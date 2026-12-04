@@ -91,7 +91,8 @@ it('reports only the documents that failed', function (): void {
     } catch (DestinationException $error) {
         expect($error->failedLines())->toBe([jsonLine(3), jsonLine(2)])
             ->and($error->isRetryable())->toBeTrue()
-            ->and($error->getMessage())->toContain('2 document(s) failed (document_parsing_exception: failed to parse field [context.user])');
+            ->and($error->getMessage())->toContain('2 document(s) failed (document_parsing_exception: failed to parse field [context.user])')
+            ->and(substr_count($error->getMessage(), 'delivered part of a batch'))->toBe(1);
     }
 });
 
