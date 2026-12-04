@@ -4,7 +4,7 @@
 
 A secure, high volume log driver for Laravel. Logward redacts personal data before it leaves your app, lets you choose how much detail each channel keeps, and sends logs to the destinations you configure.
 
-> **Status:** Version 1.0.0. Every feature is built and covered by automated tests and stress runs. The Azure Monitor and Datadog destinations follow the documented APIs but have not yet been verified against the live services. If you use either, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+> **Status:** Version 1.1.0. Every feature is built and covered by automated tests and stress runs. The Azure Monitor and Datadog destinations follow the documented APIs but have not yet been verified against the live services. If you use either, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ## Features in this release
 
@@ -569,7 +569,7 @@ On every pull request, CI benchmarks the base branch and the pull request on the
 3. **Cloud destinations** (done): Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
 4. **Reliability** (done): queue mode, spool and ship, fallback replay, volume controls, Artisan tools
 5. **Version 1.0** (released): stable configuration and API; live verification of Azure Monitor and Datadog continues through user reports
-6. **Version 1.1** (in progress): spool encryption, shared rate limit, scheduled replay, request correlation, and `Logward::fake()` for testing
+6. **Version 1.1** (released): spool encryption, shared rate limit, scheduled replay, request correlation, and `Logward::fake()` for testing
 
 ## Support
 

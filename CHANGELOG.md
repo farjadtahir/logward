@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.1.0 (2026-12-04)
+
+### Upgrading
+
+* `Logward\Contracts\StateStore` has a new method, `increment(string $key, int $by, int $ttlSeconds): ?int`. If you wrote your own state store, add it: atomically add `$by` to the counter, creating it with the given expiry when missing, and return the new value, or null when the store is unavailable. The built in `MemoryStore` and `CacheStore` already have it.
+* Lines that still fail during `logward:replay` now go back into the destination's fallback file instead of a separate `*.unsent-<time>` file.
+
 ### Added
 
 * `spool.encrypt` (`LOGWARD_SPOOL_ENCRYPT`): spool files are encrypted at rest as `.batch.enc` and decrypted only in memory by the shipper; kept and refused lines stay encrypted, and files written while it was on remain readable after it is turned off.
