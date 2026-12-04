@@ -49,6 +49,23 @@ final class CircuitBreaker
         return $openUntil === null || ($this->clock)() >= (float) $openUntil;
     }
 
+    /**
+     * Seconds until requests are allowed again, or null when the breaker is
+     * closed. Only reads the state, for health checks.
+     */
+    public function secondsUntilClosed(): ?int
+    {
+        $openUntil = $this->store->get($this->key.':open_until');
+
+        if ($openUntil === null) {
+            return null;
+        }
+
+        $left = (float) $openUntil - ($this->clock)();
+
+        return $left > 0 ? (int) ceil($left) : null;
+    }
+
     public function recordSuccess(): void
     {
         // Only write when there is something to clear, to keep the happy path to one read.

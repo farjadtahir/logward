@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Log;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Contracts\StateStore;
+use Logward\Destinations\CloudWatchDestination;
 use Logward\Destinations\DestinationRegistry;
 use Logward\Destinations\ElasticsearchDestination;
 use Logward\Destinations\LokiDestination;
@@ -82,6 +83,7 @@ it('registers every network driver', function (): void {
     $registry = app(DestinationRegistry::class);
 
     expect($registry->has('azure_monitor'))->toBeTrue()
+        ->and($registry->has('cloudwatch'))->toBeTrue()
         ->and($registry->has('datadog'))->toBeTrue()
         ->and($registry->has('elasticsearch'))->toBeTrue()
         ->and($registry->has('opensearch'))->toBeTrue()
@@ -119,4 +121,15 @@ it('builds Splunk from the shipped config once a URL and token are set', functio
     SplunkDestination::fromConfig('splunk', $config, fakeHttp($client))->send([jsonLine(1)]);
 
     expect($client->requests[0]->url)->toBe('https://splunk.example.com:8088/services/collector/event');
+});
+
+it('builds CloudWatch from the shipped config once a region, group and keys are set', function (): void {
+    $config = (require __DIR__.'/../../config/logward.php')['destinations']['cloudwatch'];
+    $config = array_replace($config, ['region' => 'eu-west-1', 'group' => '/laravel/shop', 'key' => 'AKIDEXAMPLE', 'secret' => 'secret']);
+    $client = (new FakeHttpClient)->push(new HttpResponse(200, [], '{}'));
+
+    CloudWatchDestination::fromConfig('cloudwatch', $config, fakeHttp($client))->send([jsonLine(1)]);
+
+    expect($client->requests[0]->url)->toBe('https://logs.eu-west-1.amazonaws.com/')
+        ->and($client->requests[0]->headers['X-Amz-Target'])->toBe('Logs_20140328.PutLogEvents');
 });

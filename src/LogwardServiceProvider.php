@@ -21,6 +21,7 @@ use LogicException;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Console\DecryptCommand;
 use Logward\Console\GenerateKeyCommand;
+use Logward\Console\HealthCommand;
 use Logward\Console\ReplayCommand;
 use Logward\Console\ShipCommand;
 use Logward\Console\StatusCommand;
@@ -107,6 +108,7 @@ final class LogwardServiceProvider extends ServiceProvider
                 ReplayCommand::class,
                 TestCommand::class,
                 StatusCommand::class,
+                HealthCommand::class,
             ]);
 
             $this->registerAboutSection();

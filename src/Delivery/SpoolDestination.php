@@ -82,6 +82,16 @@ final class SpoolDestination implements Destination
     }
 
     /**
+     * When a batch file was written, in Unix time, read from its name.
+     */
+    public static function writtenAt(string $file): ?float
+    {
+        $stamp = substr(basename($file), 0, 17);
+
+        return ctype_digit($stamp) ? (int) $stamp / 1_000_000 : null;
+    }
+
+    /**
      * The same file name with the extension that matches $encrypted, so a
      * rewritten batch keeps its place in the order.
      */

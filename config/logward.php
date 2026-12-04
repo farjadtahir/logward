@@ -114,8 +114,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | Named places that records are sent to. Built in drivers: file,
-    | azure_monitor, datadog, elasticsearch (also as opensearch), splunk,
-    | loki and http; more can be registered with DestinationRegistry::extend().
+    | azure_monitor, cloudwatch, datadog, elasticsearch (also as opensearch),
+    | splunk, loki and http; more can be registered with
+    | DestinationRegistry::extend().
     |
     | file driver:
     |   path            absolute path; with daily rotation the date is added before the extension
@@ -128,8 +129,8 @@ return [
     |   encrypt         encrypt every line with AES 256 GCM (needs security.encryption)
     |   hash_chain      add tamper evidence fields (needs security.integrity)
     |
-    | Network destinations (azure_monitor, datadog, elasticsearch, splunk,
-    | loki, http) also accept:
+    | Network destinations (azure_monitor, cloudwatch, datadog, elasticsearch,
+    | splunk, loki, http) also accept:
     |   timeout             seconds per request (default 5)
     |   connect_timeout     seconds to connect (default 2)
     |   compress            gzip request bodies over 1 KB
@@ -166,6 +167,21 @@ return [
             'client_secret' => env('LOGWARD_AZURE_CLIENT_SECRET'),
             'authority_host' => env('LOGWARD_AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com'),
             'audience' => env('LOGWARD_AZURE_AUDIENCE', 'https://monitor.azure.com'),
+        ],
+
+        // Amazon CloudWatch Logs, through PutLogEvents. Without key and secret,
+        // credentials come from the AWS SDK's default chain (roles, profiles, SSO),
+        // which needs aws/aws-sdk-php installed.
+        'cloudwatch' => [
+            'driver' => 'cloudwatch',
+            'region' => env('LOGWARD_CLOUDWATCH_REGION', env('AWS_DEFAULT_REGION')),
+            'group' => env('LOGWARD_CLOUDWATCH_GROUP'),                 // /laravel/shop
+            'stream' => env('LOGWARD_CLOUDWATCH_STREAM', '{host}'),     // {host} and {date} are filled in
+            'create_stream' => true,
+            'create_group' => env('LOGWARD_CLOUDWATCH_CREATE_GROUP', false),
+            'key' => env('AWS_ACCESS_KEY_ID'),
+            'secret' => env('AWS_SECRET_ACCESS_KEY'),
+            'token' => env('AWS_SESSION_TOKEN'),
         ],
 
         // Datadog, through the HTTP logs intake (API v2).

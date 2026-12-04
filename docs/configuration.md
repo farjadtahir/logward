@@ -52,7 +52,7 @@ Every destination:
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `driver` | string | | `file`, `azure_monitor`, `datadog`, `elasticsearch`, `opensearch`, `splunk`, `loki`, `http`, or a custom driver |
+| `driver` | string | | `file`, `azure_monitor`, `cloudwatch`, `datadog`, `elasticsearch`, `opensearch`, `splunk`, `loki`, `http`, or a custom driver |
 | `encrypt` | bool | `false` | Needs `security.encryption` |
 | `hash_chain` | bool | `false` | Needs `security.integrity` |
 
@@ -68,7 +68,7 @@ Every destination:
 
 Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` from `LOGWARD_FILE_HASH_CHAIN`.
 
-### Every network destination (azure_monitor, datadog, elasticsearch, splunk, loki, http)
+### Every network destination (azure_monitor, cloudwatch, datadog, elasticsearch, splunk, loki, http)
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -98,6 +98,22 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `audience` | string | `https://monitor.azure.com` | `LOGWARD_AZURE_AUDIENCE` |
 
 `tenant_id` and `client_secret` are required for `client_secret` auth. With `managed_identity`, `client_id` selects a user assigned identity.
+
+### cloudwatch
+
+| Key | Type | Default | Env | Notes |
+| --- | --- | --- | --- | --- |
+| `region` | AWS region | | `LOGWARD_CLOUDWATCH_REGION`, then `AWS_DEFAULT_REGION` | For example `eu-west-1` |
+| `group` | log group name | | `LOGWARD_CLOUDWATCH_GROUP` | Letters, digits and `. _ - / #` |
+| `stream` | log stream name | `{host}` | `LOGWARD_CLOUDWATCH_STREAM` | `{host}` and `{date}` (UTC, `Y-m-d`) are filled in; no `:` or `*` |
+| `create_stream` | bool | `true` | | Create the stream when it is missing |
+| `create_group` | bool | `false` | `LOGWARD_CLOUDWATCH_CREATE_GROUP` | Create the group when it is missing |
+| `key`, `secret` | string or null | none | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Without them, the AWS SDK's default credential chain is used (needs `aws/aws-sdk-php`) |
+| `token` | string or null | none | `AWS_SESSION_TOKEN` | For temporary keys |
+| `endpoint` | URL or null | `https://logs.{region}.amazonaws.com` | | For VPC endpoints and other partitions |
+| `max_batch_records` | int, 1 to 10000 | `10000` | | Batches are also kept under 1 MiB, as CloudWatch counts it |
+
+`compress` has no effect for CloudWatch.
 
 ### datadog
 

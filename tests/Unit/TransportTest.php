@@ -159,3 +159,23 @@ it('splits batches by bytes and records and isolates lines that can never fit', 
 
     expect(PayloadChunker::split($lines, 1000, 2)['chunks'])->toHaveCount(3);
 });
+
+it('reports how long an open circuit stays open without changing it', function (): void {
+    $now = 1000.0;
+    $store = new MemoryStore;
+    $breaker = new CircuitBreaker($store, 'circuit:test', 1, 30, function () use (&$now): float {
+        return $now;
+    });
+
+    expect($breaker->secondsUntilClosed())->toBeNull();
+
+    $breaker->recordFailure();
+    $now += 10.5;
+
+    expect($breaker->secondsUntilClosed())->toBe(20)
+        ->and($breaker->secondsUntilClosed())->toBe(20);
+
+    $now += 20;
+
+    expect($breaker->secondsUntilClosed())->toBeNull();
+});

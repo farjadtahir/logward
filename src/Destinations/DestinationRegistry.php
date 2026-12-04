@@ -42,6 +42,7 @@ final class DestinationRegistry
         $this->extend('datadog', static fn (string $name, array $config): Destination => DatadogDestination::fromConfig($name, $config, $http));
         $this->extend('elasticsearch', static fn (string $name, array $config): Destination => ElasticsearchDestination::fromConfig($name, $config, $http));
         $this->extend('opensearch', static fn (string $name, array $config): Destination => ElasticsearchDestination::fromConfig($name, $config, $http));
+        $this->extend('cloudwatch', static fn (string $name, array $config): Destination => CloudWatchDestination::fromConfig($name, $config, $http));
         $this->extend('splunk', static fn (string $name, array $config): Destination => SplunkDestination::fromConfig($name, $config, $http));
         $this->extend('loki', static fn (string $name, array $config): Destination => LokiDestination::fromConfig($name, $config, $http));
         $this->extend('http', static fn (string $name, array $config): Destination => HttpDestination::fromConfig($name, $config, $http));

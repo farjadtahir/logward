@@ -4,9 +4,15 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.3.0 (2026-12-04)
+
 ### Added
 
 * Splunk destination (`driver` `splunk`) through the HTTP Event Collector: one event per record with the record's own time, `host`, `source`, `sourcetype` and `index` from config, and optional indexed fields from `extra`. When HEC refuses one event for its content, only that event is set aside and the events after it are sent again.
+* Amazon CloudWatch Logs destination (`driver` `cloudwatch`) through PutLogEvents, with Signature Version 4 signing checked against Amazon's own signer. Credentials from config, or from the AWS SDK's default chain (roles, profiles, SSO) when `aws/aws-sdk-php` is installed. Events are sorted and batches kept within 24 hours, 1 MiB and 10,000 events; missing streams (and, when allowed, groups) are created; errors are handled by their AWS type, so throttling is retried and only invalid requests are refused; events skipped as too old or too new are reported as refused.
+* `logward:health`: exits with 1 when a channel's config is broken, a destination is paused by its circuit breaker, or the spool is behind; fallback files and refused batches are warnings (`--fail-on-fallback` makes them failures); `--json` for monitoring tools. It only reads state.
 * `ca_file` on every network destination: a CA bundle to trust for a server with a private certificate authority. Certificates are still verified.
 
 ### Changed

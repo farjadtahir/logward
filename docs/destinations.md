@@ -4,6 +4,7 @@ Setup guides for every built in destination. For every config key, see [configur
 
 * [Choosing destinations](#choosing-destinations)
 * [Azure Monitor Logs](#azure-monitor-logs)
+* [Amazon CloudWatch Logs](#amazon-cloudwatch-logs)
 * [Datadog](#datadog)
 * [Elasticsearch and OpenSearch](#elasticsearch-and-opensearch)
 * [Splunk](#splunk)
@@ -18,7 +19,7 @@ Add the destination to a channel in `config/logward.php`:
 ```php
 'channels' => [
     'production' => [
-        'destinations' => ['local', 'azure'],   // or 'datadog', 'elasticsearch', 'splunk', 'loki', 'http'
+        'destinations' => ['local', 'azure'],   // or 'cloudwatch', 'datadog', 'elasticsearch', 'splunk', 'loki', 'http'
         // ...
     ],
 ],
@@ -93,6 +94,56 @@ The last three columns lift the [request correlation](../README.md#request-corre
 Tokens are cached in your cache store and shared by all workers, and renewed five minutes before they expire. For Azure Government or Azure operated by 21Vianet, set `LOGWARD_AZURE_AUTHORITY_HOST` and `LOGWARD_AZURE_AUDIENCE` for that cloud.
 
 Azure limits each call to 1 MB and each DCR to 12,000 requests and 2 GB per minute. Logward keeps every call under 1 MB and gzips it, and backs off when Azure asks it to.
+
+## Amazon CloudWatch Logs
+
+> Built to AWS's documented PutLogEvents API and covered by automated tests (the request signing is checked against Amazon's own signer), but not yet verified against a live AWS account. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+
+```dotenv
+LOGWARD_CLOUDWATCH_REGION=eu-west-1
+LOGWARD_CLOUDWATCH_GROUP=/laravel/shop
+LOGWARD_CLOUDWATCH_STREAM={host}          # one stream per server; {date} is also available
+```
+
+**Credentials.** With `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` set (and `AWS_SESSION_TOKEN` for temporary keys), Logward uses them. Without them, it uses the AWS SDK for PHP's default credential chain, which covers EC2 instance roles, ECS task roles, EKS service accounts, profiles and SSO. That needs the SDK, which many Laravel apps on AWS already have for S3 or SQS:
+
+```bash
+composer require aws/aws-sdk-php
+```
+
+Credentials from a role are kept until five minutes before they expire, and fetched again at once if AWS reports them expired.
+
+**Permissions.** The credentials need these actions on the log group:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["logs:PutLogEvents", "logs:CreateLogStream"],
+    "Resource": "arn:aws:logs:eu-west-1:123456789012:log-group:/laravel/shop:*"
+  }]
+}
+```
+
+Add `logs:CreateLogGroup` if you set `LOGWARD_CLOUDWATCH_CREATE_GROUP=true`; otherwise create the group yourself, which also lets you set its retention.
+
+Each record becomes one log event with the record as its message, so CloudWatch Logs Insights reads every field:
+
+```
+fields @timestamp, level, message, extra.request_id
+| filter level = "error"
+| sort @timestamp desc
+```
+
+How the API's rules are handled:
+
+* Events are sorted by time and batches never span more than 24 hours, as PutLogEvents requires. Batches stay under its 1 MiB and 10,000 event limits.
+* A missing log stream is created and the batch sent again; the log group too, when allowed.
+* CloudWatch reports most errors as HTTP 400, so Logward reads the error type instead: throttling is retried later, expired credentials are fetched again once, an invalid request is refused, and bad or missing permissions keep the batch waiting until the config is fixed.
+* Events CloudWatch skips as too old (beyond 14 days or the group's retention) or too new (more than 2 hours ahead) are reported as refused, and the rest of the batch is kept.
+
+For AWS China or a VPC endpoint, set `endpoint` in the destination's config.
 
 ## Datadog
 

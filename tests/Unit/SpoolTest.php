@@ -271,3 +271,11 @@ it('skips files another shipper already sent', function (): void {
     expect($shipper->shipOnce($directory, $destination)->isIdle())->toBeTrue()
         ->and($destination->lines())->toBe(["1\n"]);
 });
+
+it('reads when a batch was written from its file name', function (): void {
+    $before = microtime(true);
+    $name = SpoolDestination::newFileName();
+
+    expect(SpoolDestination::writtenAt('/spool/'.$name))->toBeGreaterThanOrEqual($before - 0.001)
+        ->and(SpoolDestination::writtenAt('/spool/not-a-batch.batch'))->toBeNull();
+});
