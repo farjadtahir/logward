@@ -87,3 +87,49 @@ it('reports dropped records when drained before the second ends', function (): v
 
     expect(messages($gate->drain()))->toBe(['Logward dropped 1 record(s) over the rate limit of 1 per second.']);
 });
+
+it('shares the rate limit across workers through the state store', function (): void {
+    $store = new Logward\State\MemoryStore;
+    $settings = new GateSettings(rateLimit: 5, sharedRateLimit: true);
+    $clock = fn (): float => 2000.5;
+    $first = new RecordGate($settings, $store, $clock);
+    $second = new RecordGate($settings, $store, $clock);
+
+    $admitted = 0;
+
+    foreach (range(1, 4) as $n) {
+        $admitted += count($first->admit(gateRecord("a{$n}")));
+        $admitted += count($second->admit(gateRecord("b{$n}")));
+    }
+
+    expect($admitted)->toBe(5);
+});
+
+it('falls back to counting locally when the shared store is unavailable', function (): void {
+    $broken = new class implements Logward\Contracts\StateStore
+    {
+        public function get(string $key): ?string
+        {
+            return null;
+        }
+
+        public function put(string $key, string $value, int $ttlSeconds): void {}
+
+        public function forget(string $key): void {}
+
+        public function increment(string $key, int $by, int $ttlSeconds): ?int
+        {
+            return null;
+        }
+    };
+
+    $gate = new RecordGate(new GateSettings(rateLimit: 2, sharedRateLimit: true), $broken, fn (): float => 10.0);
+
+    $admitted = 0;
+
+    foreach (range(1, 5) as $n) {
+        $admitted += count($gate->admit(gateRecord("r{$n}")));
+    }
+
+    expect($admitted)->toBe(2);
+});

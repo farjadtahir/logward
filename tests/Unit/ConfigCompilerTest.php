@@ -172,3 +172,72 @@ it('rejects unknown keys in built in destinations but not in custom ones', funct
 
     expect($registry->make('kafka', ['driver' => 'custom', 'brokers' => 'a,b'])->name())->toBe('kafka');
 });
+
+it('compiles the shared rate limit scope', function (): void {
+    $config = logwardConfig('/tmp/logward.log', ['channels' => ['production' => ['rate_limit' => 100, 'rate_limit_scope' => 'shared']]]);
+
+    expect((new ConfigCompiler($config))->compile(['channel' => 'production'])->gate->sharedRateLimit)->toBeTrue();
+
+    $bad = logwardConfig('/tmp/logward.log', ['channels' => ['production' => ['rate_limit_scope' => 'global']]]);
+
+    expect(fn () => (new ConfigCompiler($bad))->compile(['channel' => 'production']))
+        ->toThrow(ConfigurationException::class, 'channels.production.rate_limit_scope');
+});
+
+it('requires an encryption key for an encrypted spool', function (): void {
+    $without = new ConfigCompiler(logwardConfig('/tmp/logward.log', ['spool' => ['encrypt' => true]]));
+
+    expect(fn () => $without->spool('/tmp/spool'))->toThrow(ConfigurationException::class, 'spool.encrypt is on but no key is set');
+
+    $with = new ConfigCompiler(logwardConfig('/tmp/logward.log', [
+        'spool' => ['encrypt' => true],
+        'security' => ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]],
+    ]));
+
+    expect($with->spool('/tmp/spool')->encrypt)->toBeTrue()
+        ->and($with->spool('/tmp/spool')->encryptionKeys?->currentId())->toBe('k1');
+});
+
+it('keeps the key ring available to read old encrypted spool files after encryption is turned off', function (): void {
+    $compiler = new ConfigCompiler(logwardConfig('/tmp/logward.log', [
+        'security' => ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]],
+    ]));
+
+    $spool = $compiler->spool('/tmp/spool');
+
+    expect($spool->encrypt)->toBeFalse()
+        ->and($spool->encryptionKeys)->not->toBeNull();
+});
+
+it('compiles the replay schedule', function (): void {
+    expect((new ConfigCompiler(logwardConfig('/tmp/logward.log')))->replayEveryMinutes())->toBeNull()
+        ->and((new ConfigCompiler(logwardConfig('/tmp/logward.log', ['replay' => ['schedule' => true]])))->replayEveryMinutes())->toBe(5)
+        ->and((new ConfigCompiler(logwardConfig('/tmp/logward.log', ['replay' => ['schedule' => true, 'every_minutes' => '15']])))->replayEveryMinutes())->toBe(15)
+        ->and(fn () => (new ConfigCompiler(logwardConfig('/tmp/logward.log', ['replay' => ['schedule' => true, 'every_minutes' => 90]])))->replayEveryMinutes())
+        ->toThrow(ConfigurationException::class, 'logward.replay.every_minutes');
+});
+
+it('compiles request correlation', function (): void {
+    $compile = fn (array $correlation, ?string $appKey = 'app-key') => (new ConfigCompiler(
+        logwardConfig('/tmp/logward.log', ['correlation' => $correlation]),
+        $appKey,
+    ))->correlation();
+
+    $defaults = $compile(['enabled' => true]);
+
+    expect($compile([])->enabled)->toBeFalse()
+        ->and($defaults->enabled)->toBeTrue()
+        ->and($defaults->header)->toBe('X-Request-Id')
+        ->and($defaults->user)->toBe('hash')
+        ->and($defaults->userHashKey)->toBe('app-key')
+        ->and($compile(['enabled' => true, 'user' => false])->user)->toBeNull()
+        ->and($compile(['enabled' => true, 'user' => 'id'], null)->userHashKey)->toBeNull()
+        ->and(fn () => $compile(['enabled' => true, 'header' => 'X Request Id']))
+        ->toThrow(ConfigurationException::class, 'logward.correlation.header')
+        ->and(fn () => $compile(['enabled' => true, 'user' => 'email']))
+        ->toThrow(ConfigurationException::class, 'logward.correlation.user')
+        ->and(fn () => $compile(['enabled' => true], null))
+        ->toThrow(ConfigurationException::class, 'APP_KEY')
+        ->and(fn () => $compile(['enabled' => true, 'headers' => 'X-Id']))
+        ->toThrow(ConfigurationException::class, 'headers');
+});

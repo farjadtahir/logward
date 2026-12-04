@@ -4,7 +4,20 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+* `spool.encrypt` (`LOGWARD_SPOOL_ENCRYPT`): spool files are encrypted at rest as `.batch.enc` and decrypted only in memory by the shipper; kept and refused lines stay encrypted, and files written while it was on remain readable after it is turned off.
+* `rate_limit_scope` (`LOGWARD_RATE_LIMIT_SCOPE`): `shared` counts the rate limit across all workers through the state store, reserving tokens in blocks, with a local fallback when the store is unavailable.
+* `logward:replay --all` replays every destination of every channel, and `--delete-after` removes the replayed copy.
+* `replay.schedule` (`LOGWARD_REPLAY_SCHEDULE`) adds `logward:replay --all --delete-after` to Laravel's scheduler every `replay.every_minutes` minutes.
+* `StateStore::increment()` for atomic counters.
+* `Logward::fake()` (facade `Logward\Facades\Logward`): replaces every destination with an in memory recorder and adds `assertLogged`, `assertLoggedTimes`, `assertNotLogged`, `assertNothingLogged`, `assertNeverSent`, `records` and `lines`. Records are captured after correlation, profiles and redaction.
+* Request correlation (`LOGWARD_CORRELATION`): a global middleware puts `request_id`, `route`, `user_hash` (or `user_id`) and trace ids from OpenTelemetry or a `traceparent` header into Laravel's Context, so they reach every record and every dispatched job; the request id is echoed in the `X-Request-Id` response header. Detail profiles keep these fields even when they drop `extra`, and redaction leaves hex ids untouched.
+
+### Changed
+
+* `logward:ship` lists the spool once and works through that list, instead of listing and sorting it on every pass.
+* Lines that still fail during a replay go back into the destination's fallback file instead of a separate `*.unsent-<time>` file.
 
 ## 1.0.0 (2026-12-04)
 

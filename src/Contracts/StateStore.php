@@ -22,4 +22,13 @@ interface StateStore
     public function put(string $key, string $value, int $ttlSeconds): void;
 
     public function forget(string $key): void;
+
+    /**
+     * Add to a counter and return its new value, creating it with the given
+     * lifetime if it does not exist yet. Must be atomic where the backing
+     * store allows it, because several workers count together.
+     *
+     * @return int|null The new value, or null when the store is unavailable.
+     */
+    public function increment(string $key, int $by, int $ttlSeconds): ?int;
 }

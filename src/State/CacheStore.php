@@ -50,4 +50,19 @@ final class CacheStore implements StateStore
             // See put().
         }
     }
+
+    public function increment(string $key, int $by, int $ttlSeconds): ?int
+    {
+        try {
+            // add() creates the counter with an expiry only if it is missing
+            // (atomic on Redis, Memcached and the database store), so the
+            // following increment never leaves a key that lives forever.
+            $this->cache->add(self::PREFIX.$key, 0, max(1, $ttlSeconds));
+            $value = $this->cache->increment(self::PREFIX.$key, $by);
+
+            return is_int($value) ? $value : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
 }

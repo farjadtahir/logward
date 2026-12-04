@@ -23,15 +23,38 @@ final class DetailProfileProcessor implements ProcessorInterface
 {
     private const TRUNCATION_MARKER = ' [truncated]';
 
-    public function __construct(private readonly DetailProfile $profile) {}
+    /** @var array<string, true> */
+    private readonly array $keptExtra;
+
+    /**
+     * @param  list<string>  $keptExtraKeys  Extra keys kept even when the profile drops extra,
+     *                                       such as the request id from correlation.
+     */
+    public function __construct(private readonly DetailProfile $profile, array $keptExtraKeys = [])
+    {
+        $this->keptExtra = array_fill_keys($keptExtraKeys, true);
+    }
 
     public function __invoke(LogRecord $record): LogRecord
     {
         return $record->with(
             message: $this->trimMessage($record->message),
             context: $this->context($record->context),
-            extra: $this->profile->includeExtra ? $record->extra : [],
+            extra: $this->extra($record->extra),
         );
+    }
+
+    /**
+     * @param  array<mixed>  $extra
+     * @return array<mixed>
+     */
+    private function extra(array $extra): array
+    {
+        if ($this->profile->includeExtra) {
+            return $extra;
+        }
+
+        return $this->keptExtra === [] || $extra === [] ? [] : array_intersect_key($extra, $this->keptExtra);
     }
 
     private function trimMessage(string $message): string

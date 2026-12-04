@@ -8,6 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Logward\Config\GateSettings;
+use Logward\Contracts\StateStore;
 use Monolog\Level;
 use Monolog\LogRecord;
 
@@ -18,9 +19,17 @@ use Monolog\LogRecord;
  *  1. Sampling keeps a share of each level, for example 10% of debug.
  *  2. Deduplication folds a run of identical records (same level, channel
  *     and message) into the first one plus a "repeated N times" summary.
- *  3. The rate limit caps records per second in this process, so a bug
- *     that logs in a tight loop cannot flood disk, network or bill. Dropped
- *     records are counted and reported in a single warning.
+ *  3. The rate limit caps records per second, so a bug that logs in a
+ *     tight loop cannot flood disk, network or bill. By default it counts
+ *     per process; with rate_limit_scope "shared" every worker counts
+ *     against one total in the state store. Dropped records are counted and
+ *     reported in a single warning.
+ *
+ * Shared counting reserves blocks of a tenth of the limit at a time, so it
+ * costs one cache call per block rather than one per record. Tokens left
+ * in a block when the second ends are not used, so the shared total can
+ * fall slightly short of the limit, never above it. If the store is
+ * unavailable, the gate falls back to counting in this process.
  *
  * All state is per process and costs a few comparisons per record.
  * Summaries are ordinary records, so they are redacted and delivered like
@@ -42,6 +51,12 @@ final class RecordGate
 
     private ?string $lastRecordChannel = null;
 
+    /** Shared mode: records this process may still admit from its reserved block. */
+    private int $tokens = 0;
+
+    /** Shared mode: the limit for this second is used up by all workers together. */
+    private bool $windowExhausted = false;
+
     /** @var Closure(): float */
     private readonly Closure $clock;
 
@@ -54,6 +69,7 @@ final class RecordGate
      */
     public function __construct(
         private readonly GateSettings $settings,
+        private readonly ?StateStore $store = null,
         ?Closure $clock = null,
         ?Closure $random = null,
     ) {
@@ -102,13 +118,11 @@ final class RecordGate
                 $out[] = $summary;
             }
 
-            if ($this->admittedInWindow >= $this->settings->rateLimit) {
+            if (! $this->takeToken($record->channel)) {
                 $this->droppedInWindow++;
 
                 return $out;
             }
-
-            $this->admittedInWindow++;
         }
 
         $out[] = $record;
@@ -168,8 +182,62 @@ final class RecordGate
         $this->window = $second;
         $this->admittedInWindow = 0;
         $this->droppedInWindow = 0;
+        $this->tokens = 0;
+        $this->windowExhausted = false;
 
         return $summary;
+    }
+
+    /**
+     * Whether one more record fits in this second's limit.
+     */
+    private function takeToken(string $channel): bool
+    {
+        if (! $this->settings->sharedRateLimit || $this->store === null) {
+            return $this->takeLocalToken();
+        }
+
+        if ($this->tokens > 0) {
+            $this->tokens--;
+
+            return true;
+        }
+
+        if ($this->windowExhausted) {
+            return false;
+        }
+
+        $limit = $this->settings->rateLimit;
+        $block = max(1, intdiv($limit, 10));
+        $total = $this->store->increment("rate:{$channel}:{$this->window}", $block, 5);
+
+        if ($total === null) {
+            return $this->takeLocalToken();
+        }
+
+        $before = $total - $block;
+
+        if ($before >= $limit) {
+            $this->windowExhausted = true;
+
+            return false;
+        }
+
+        // This record uses one token from the block; the rest are kept for the next records.
+        $this->tokens = min($block, $limit - $before) - 1;
+
+        return true;
+    }
+
+    private function takeLocalToken(): bool
+    {
+        if ($this->admittedInWindow >= $this->settings->rateLimit) {
+            return false;
+        }
+
+        $this->admittedInWindow++;
+
+        return true;
     }
 
     private function rateSummary(string $channel): LogRecord

@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Logward;
 
+use Illuminate\Auth\Events\Authenticated;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Console\AboutCommand;
+use Illuminate\Foundation\Http\Kernel as FoundationHttpKernel;
 use Illuminate\Log\LogManager;
+use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
+use LogicException;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Console\DecryptCommand;
 use Logward\Console\GenerateKeyCommand;
@@ -21,12 +27,15 @@ use Logward\Console\StatusCommand;
 use Logward\Console\TestCommand;
 use Logward\Console\VerifyCommand;
 use Logward\Contracts\StateStore;
+use Logward\Correlation\CorrelateRequests;
+use Logward\Correlation\RequestCorrelator;
 use Logward\Delivery\DestinationResolver;
 use Logward\Destinations\DestinationRegistry;
 use Logward\Exceptions\ConfigurationException;
 use Logward\State\CacheStore;
 use Logward\State\MemoryStore;
 use Logward\Support\ConfigReader;
+use Logward\Testing\LogwardFake;
 use Logward\Transport\HostPolicy;
 use Logward\Transport\HttpDependencies;
 use Monolog\Logger;
@@ -68,6 +77,19 @@ final class LogwardServiceProvider extends ServiceProvider
         });
         $this->app->singleton(DestinationResolver::class);
         $this->app->singleton(LogwardChannelFactory::class);
+        // Replaced by Logward::fake(); used before that, it explains what to do.
+        $this->app->bind(LogwardFake::class, static fn (): never => throw new LogicException(
+            'Call Logward::fake() before using its assertions.',
+        ));
+
+        // Built from config alone: resolving DestinationResolver here would
+        // also build the registry and state store during boot.
+        $this->app->singleton(RequestCorrelator::class, static function (Container $app): RequestCorrelator {
+            /** @var Config $config */
+            $config = $app->make('config');
+
+            return new RequestCorrelator(DestinationResolver::compilerFor($config)->correlation());
+        });
     }
 
     public function boot(): void
@@ -99,6 +121,69 @@ final class LogwardServiceProvider extends ServiceProvider
         });
 
         $this->registerFlushHooks();
+        $this->registerScheduledReplay();
+        $this->registerCorrelation();
+    }
+
+    /**
+     * With logward.correlation.enabled on, adds the request id middleware
+     * in front of every other global middleware and listens for the matched
+     * route and the signed in user. A config error here is ignored: the
+     * channels themselves report it when they start.
+     */
+    private function registerCorrelation(): void
+    {
+        try {
+            $enabled = $this->app->make(RequestCorrelator::class)->settings()->enabled;
+        } catch (Throwable) {
+            return;
+        }
+
+        if (! $enabled) {
+            return;
+        }
+
+        $this->callAfterResolving(HttpKernel::class, static function (mixed $kernel): void {
+            if ($kernel instanceof FoundationHttpKernel) {
+                $kernel->prependMiddleware(CorrelateRequests::class);
+            }
+        });
+
+        $this->callAfterResolving('events', function (Dispatcher $events): void {
+            $events->listen(RouteMatched::class, function (RouteMatched $event): void {
+                $this->app->make(RequestCorrelator::class)->routeMatched($event->route, $event->request);
+            });
+
+            $events->listen(Authenticated::class, function (Authenticated $event): void {
+                $this->app->make(RequestCorrelator::class)->rememberUser($event->user);
+            });
+        });
+    }
+
+    /**
+     * With logward.replay.schedule on, adds "logward:replay --all
+     * --delete-after" to the scheduler, so fallback files drain on their
+     * own once destinations recover. A config error here is ignored: the
+     * channels themselves report it when they start.
+     */
+    private function registerScheduledReplay(): void
+    {
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            try {
+                $minutes = $this->app->make(DestinationResolver::class)->compiler()->replayEveryMinutes();
+            } catch (Throwable) {
+                return;
+            }
+
+            if ($minutes === null) {
+                return;
+            }
+
+            $schedule->command('logward:replay --all --delete-after')
+                ->cron("*/{$minutes} * * * *")
+                ->withoutOverlapping()
+                ->name('logward:replay');
+        });
     }
 
     /**

@@ -134,7 +134,8 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `queue.tries` | int, 1 to 50 | `5` | | |
 | `queue.backoff` | list or comma string of seconds | `5, 30, 120, 300` | | Last value repeats |
 | `sampling` | map of level to number 0 to 1 | `[]` | | Unlisted levels are kept |
-| `rate_limit` | int, 0 or more | `0` | `LOGWARD_RATE_LIMIT` | Records per second per process; `0` disables |
+| `rate_limit` | int, 0 or more | `0` | `LOGWARD_RATE_LIMIT` | Records per second; `0` disables |
+| `rate_limit_scope` | `process`, `shared` | `process` | `LOGWARD_RATE_LIMIT_SCOPE` | `shared` counts across all workers through the state store |
 | `dedupe` | bool | `false` | `LOGWARD_DEDUPE` | |
 | `buffer.batch_size` | int, 1 or more | `100` | `LOGWARD_BATCH_SIZE` | Records per batch |
 | `buffer.batch_bytes` | int, 1 or more | `262144` | `LOGWARD_BATCH_BYTES` | Bytes per batch |
@@ -159,7 +160,17 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | Key | Type | Default | Env | Notes |
 | --- | --- | --- | --- | --- |
 | `allowed_hosts` | list or comma string | none | `LOGWARD_ALLOWED_HOSTS` | `*.example.com` matches subdomains |
-| `state_store` | cache store name, `memory`, or null | default cache store | `LOGWARD_STATE_STORE` | Holds Azure tokens and circuit state |
+| `state_store` | cache store name, `memory`, or null | default cache store | `LOGWARD_STATE_STORE` | Holds Azure tokens, circuit state and shared rate limit counters |
 | `spool.path` | directory | `storage/logward/spool` | `LOGWARD_SPOOL_PATH` | |
 | `spool.min_free_mb` | int, 0 or more | `512` | `LOGWARD_SPOOL_MIN_FREE_MB` | Below this, batches go to the fallback file |
 | `spool.ship_batch_records` | int, 1 or more | `1000` | | Records per shipping cycle |
+| `spool.encrypt` | bool | `false` | `LOGWARD_SPOOL_ENCRYPT` | Encrypt spool files at rest; needs `security.encryption` |
+| `replay.schedule` | bool | `false` | `LOGWARD_REPLAY_SCHEDULE` | Run `logward:replay --all --delete-after` from Laravel's scheduler |
+| `replay.every_minutes` | int, 1 to 59 | `5` | `LOGWARD_REPLAY_EVERY_MINUTES` | How often the scheduled replay runs |
+| `correlation.enabled` | bool | `false` | `LOGWARD_CORRELATION` | Add request correlation fields to every record |
+| `correlation.header` | HTTP header name | `X-Request-Id` | `LOGWARD_REQUEST_ID_HEADER` | Incoming request id header, echoed on the response |
+| `correlation.trust_header` | bool | `true` | `LOGWARD_TRUST_REQUEST_ID` | Reuse a valid incoming request id instead of generating one |
+| `correlation.response_header` | bool | `true` | | Send the request id back on the response |
+| `correlation.route` | bool | `true` | | Add the route name, or method and URI pattern |
+| `correlation.user` | `hash`, `id`, `false` | `hash` | `LOGWARD_CORRELATION_USER` | `hash` needs `APP_KEY`; `id` records the plain user id |
+| `correlation.trace` | bool | `true` | | Add trace ids from OpenTelemetry or a `traceparent` header |

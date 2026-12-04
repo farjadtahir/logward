@@ -47,6 +47,17 @@ final class DestinationResolver
         /** @var Repository $config */
         $config = $this->app->make('config');
 
+        return self::compilerFor($config);
+    }
+
+    /**
+     * A compiler for the given config, without building any destinations.
+     * Used where config must be read early, such as in the service
+     * provider's boot, before tests or the app have swapped in their own
+     * registry or state store.
+     */
+    public static function compilerFor(Repository $config): ConfigCompiler
+    {
         $logward = $config->get('logward', []);
         $appKey = $config->get('app.key');
 

@@ -140,3 +140,134 @@ it('moves refused lines to the failed folder so they do not block the spool', fu
 it('does nothing for an empty or missing spool', function (): void {
     expect((new SpoolShipper)->shipOnce(logwardTempDir().'/missing', new FakeDestination)->isIdle())->toBeTrue();
 });
+
+it('encrypts spool files at rest and ships them decrypted', function (): void {
+    $directory = logwardTempDir().'/spool';
+    $encrypter = new Logward\Security\LineEncrypter(testKeyRing());
+
+    (new SpoolDestination('fake', $directory, 0, $encrypter))->send(['{"message":"card for jane@example.com"}'."\n"]);
+
+    $files = SpoolShipper::pendingFiles($directory);
+
+    expect($files)->toHaveCount(1)
+        ->and($files[0])->toEndWith('.batch.enc')
+        ->and(file_get_contents($files[0]))->toStartWith('{"_enc":')->not->toContain('jane');
+
+    $destination = new FakeDestination;
+    $result = (new SpoolShipper(1000, $encrypter, true))->shipOnce($directory, $destination);
+
+    expect($result->sent)->toBe(1)
+        ->and($destination->lines())->toBe(['{"message":"card for jane@example.com"}'."\n"])
+        ->and(SpoolShipper::pendingFiles($directory))->toBe([]);
+});
+
+it('ships plain and encrypted files together, oldest first', function (): void {
+    $directory = logwardTempDir().'/spool';
+    $encrypter = new Logward\Security\LineEncrypter(testKeyRing());
+
+    (new SpoolDestination('fake', $directory, 0))->send(["1\n"]);
+    usleep(10);
+    (new SpoolDestination('fake', $directory, 0, $encrypter))->send(['{"n":2}'."\n"]);
+    usleep(10);
+    (new SpoolDestination('fake', $directory, 0))->send(["3\n"]);
+
+    $destination = new FakeDestination;
+    (new SpoolShipper(1000, $encrypter))->shipOnce($directory, $destination);
+
+    expect($destination->lines())->toBe(["1\n", '{"n":2}'."\n", "3\n"]);
+});
+
+it('keeps refused and leftover lines encrypted while spool encryption is on', function (): void {
+    $directory = logwardTempDir().'/spool';
+    $encrypter = new Logward\Security\LineEncrypter(testKeyRing());
+    (new SpoolDestination('strict', $directory, 0, $encrypter))->send(['{"secret":"value"}'."\n"]);
+
+    $destination = new class implements Logward\Contracts\Destination
+    {
+        public function name(): string
+        {
+            return 'strict';
+        }
+
+        public function send(array $lines): void
+        {
+            throw DestinationException::deliveryFailed('strict', 'HTTP 400', status: 400, rejected: true);
+        }
+
+        public function close(): void {}
+    };
+
+    (new SpoolShipper(1000, $encrypter, true))->shipOnce($directory, $destination);
+
+    $failed = SpoolShipper::pendingFiles($directory.'/'.SpoolShipper::FAILED_DIRECTORY);
+
+    expect($failed)->toHaveCount(1)
+        ->and($failed[0])->toEndWith('.batch.enc')
+        ->and(file_get_contents($failed[0]))->not->toContain('value');
+});
+
+it('waits on encrypted files when no key is configured, after sending plain ones', function (): void {
+    $directory = logwardTempDir().'/spool';
+    (new SpoolDestination('fake', $directory, 0))->send(["plain\n"]);
+    usleep(10);
+    (new SpoolDestination('fake', $directory, 0, new Logward\Security\LineEncrypter(testKeyRing())))->send(['{"n":1}'."\n"]);
+
+    $destination = new FakeDestination;
+    $shipper = new SpoolShipper;
+
+    expect($shipper->shipOnce($directory, $destination)->sent)->toBe(1)
+        ->and($destination->lines())->toBe(["plain\n"]);
+
+    $waiting = $shipper->shipOnce($directory, $destination);
+
+    expect($waiting->error)->toContain('no encryption key')
+        ->and(SpoolShipper::pendingFiles($directory))->toHaveCount(1);
+});
+
+it('sets aside an encrypted file that cannot be decrypted', function (): void {
+    $directory = logwardTempDir().'/spool';
+    (new SpoolDestination('fake', $directory, 0, new Logward\Security\LineEncrypter(testKeyRing('k1', 'a'))))->send(['{"n":1}'."\n"]);
+
+    $result = (new SpoolShipper(1000, new Logward\Security\LineEncrypter(testKeyRing('k1', 'z'))))->shipOnce($directory, new FakeDestination);
+
+    expect($result->deadLettered)->toBe(1)
+        ->and(SpoolShipper::pendingFiles($directory))->toBe([])
+        ->and(SpoolShipper::pendingFiles($directory.'/'.SpoolShipper::FAILED_DIRECTORY))->toHaveCount(1);
+});
+
+it('lists the spool once and still picks up files written later', function (): void {
+    $directory = logwardTempDir().'/spool';
+    $spool = new SpoolDestination('fake', $directory, 0);
+
+    foreach (range(1, 3) as $n) {
+        $spool->send(["{$n}\n"]);
+    }
+
+    $shipper = new SpoolShipper(1);
+    $destination = new FakeDestination;
+
+    $shipper->shipOnce($directory, $destination);
+    $spool->send(["late\n"]);
+    $shipper->shipOnce($directory, $destination);
+    $shipper->shipOnce($directory, $destination);
+    $shipper->shipOnce($directory, $destination);
+
+    expect($destination->lines())->toBe(["1\n", "2\n", "3\n", "late\n"]);
+});
+
+it('skips files another shipper already sent', function (): void {
+    $directory = logwardTempDir().'/spool';
+    $spool = new SpoolDestination('fake', $directory, 0);
+    $spool->send(["1\n"]);
+    $spool->send(["2\n"]);
+
+    $shipper = new SpoolShipper(1);
+    $destination = new FakeDestination;
+    $shipper->shipOnce($directory, $destination);
+
+    // Another process takes the second file.
+    unlink(SpoolShipper::pendingFiles($directory)[0]);
+
+    expect($shipper->shipOnce($directory, $destination)->isIdle())->toBeTrue()
+        ->and($destination->lines())->toBe(["1\n"]);
+});

@@ -17,14 +17,45 @@ use Monolog\Processor\ProcessorInterface;
  */
 final class RedactionProcessor implements ProcessorInterface
 {
-    public function __construct(private readonly Redactor $redactor) {}
+    /** @var array<string, true> */
+    private readonly array $hexIdKeys;
+
+    /**
+     * @param  list<string>  $hexIdKeys  Top level extra keys whose value is left untouched when it
+     *                                   is a plain hex id (at most 64 characters), such as trace ids,
+     *                                   so digit runs in them are never masked as card numbers.
+     */
+    public function __construct(private readonly Redactor $redactor, array $hexIdKeys = [])
+    {
+        $this->hexIdKeys = array_fill_keys($hexIdKeys, true);
+    }
 
     public function __invoke(LogRecord $record): LogRecord
     {
         return $record->with(
             message: $this->redactor->redactString($record->message),
             context: $record->context === [] ? [] : $this->redactor->redactArray($record->context),
-            extra: $record->extra === [] ? [] : $this->redactor->redactArray($record->extra),
+            extra: $record->extra === [] ? [] : $this->extra($record->extra),
         );
+    }
+
+    /**
+     * @param  array<mixed>  $extra
+     * @return array<mixed>
+     */
+    private function extra(array $extra): array
+    {
+        $ids = [];
+
+        foreach ($this->hexIdKeys as $key => $unused) {
+            $value = $extra[$key] ?? null;
+
+            if (is_string($value) && $value !== '' && strlen($value) <= 64 && ctype_xdigit($value)) {
+                $ids[$key] = $value;
+                unset($extra[$key]);
+            }
+        }
+
+        return $ids === [] ? $this->redactor->redactArray($extra) : [...$this->redactor->redactArray($extra), ...$ids];
     }
 }

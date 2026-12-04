@@ -10,6 +10,7 @@ use Logward\Delivery\DestinationResolver;
 use Logward\Delivery\ShipResult;
 use Logward\Delivery\SpoolShipper;
 use Logward\Exceptions\LogwardException;
+use Logward\Security\LineEncrypter;
 
 /**
  * Sends spooled batches to their destinations. Runs as a long lived worker
@@ -49,7 +50,12 @@ final class ShipCommand extends Command
 
         $this->listenForStopSignals();
 
-        $shipper = new SpoolShipper($spool->shipBatchRecords);
+        $shipper = new SpoolShipper(
+            $spool->shipBatchRecords,
+            // Given whenever a key exists, so files spooled while encryption was on stay readable after it is turned off.
+            $spool->encryptionKeys === null ? null : new LineEncrypter($spool->encryptionKeys),
+            $spool->encrypt,
+        );
         $maxTime = $this->integerOption('max-time', 0);
         $sleep = max(1, $this->integerOption('sleep', 2));
         $started = time();

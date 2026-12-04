@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Logward\Config;
 
+use Logward\Correlation\CorrelationSettings;
 use Logward\Exceptions\ConfigurationException;
 use Logward\Redaction\Pattern;
 use Logward\Redaction\PatternLibrary;
@@ -23,11 +24,11 @@ use Monolog\Level;
  */
 final class ConfigCompiler
 {
-    private const TOP_KEYS = ['profiles', 'pii', 'destinations', 'channels', 'security', 'allowed_hosts', 'state_store', 'spool'];
+    private const TOP_KEYS = ['profiles', 'pii', 'destinations', 'channels', 'security', 'allowed_hosts', 'state_store', 'spool', 'replay', 'correlation'];
 
     private const CHANNEL_KEYS = [
         'level', 'profile', 'pii', 'destinations', 'delivery', 'queue', 'sampling', 'rate_limit',
-        'dedupe', 'buffer', 'fallback', 'context', 'include_host', 'processors',
+        'rate_limit_scope', 'dedupe', 'buffer', 'fallback', 'context', 'include_host', 'processors',
     ];
 
     private const PROFILE_KEYS = ['context', 'extra', 'trace', 'trace_frames', 'max_message_bytes'];
@@ -114,12 +115,81 @@ final class ConfigCompiler
     public function spool(?string $defaultPath = null): SpoolSettings
     {
         $reader = (new ConfigReader($this->config, 'logward'))->section('spool');
-        $reader->onlyKeys(['path', 'min_free_mb', 'ship_batch_records']);
+        $reader->onlyKeys(['path', 'min_free_mb', 'ship_batch_records', 'encrypt']);
+        $encrypt = $reader->bool('encrypt', false);
 
         return new SpoolSettings(
             path: $reader->nullableString('path') ?? $defaultPath ?? throw ConfigurationException::invalidValue('spool.path', 'a directory path', null),
             minFreeBytes: $reader->int('min_free_mb', 512, 0) * 1024 * 1024,
             shipBatchRecords: $reader->int('ship_batch_records', 1000, 1),
+            encrypt: $encrypt,
+            encryptionKeys: $encrypt
+                ? $this->requiredKeyRing('encryption', 'LOGWARD_ENCRYPTION_KEY', 'spool.encrypt')
+                : $this->optionalKeyRing('encryption'),
+        );
+    }
+
+    /**
+     * How often the scheduler should replay fallback files, in minutes, or
+     * null when the scheduled replay is off.
+     *
+     * @throws ConfigurationException
+     */
+    public function replayEveryMinutes(): ?int
+    {
+        $reader = (new ConfigReader($this->config, 'logward'))->section('replay');
+        $reader->onlyKeys(['schedule', 'every_minutes']);
+
+        if (! $reader->bool('schedule', false)) {
+            return null;
+        }
+
+        return $reader->int('every_minutes', 5, 1, 59);
+    }
+
+    /**
+     * The app wide request correlation settings.
+     *
+     * @throws ConfigurationException
+     */
+    public function correlation(): CorrelationSettings
+    {
+        $reader = (new ConfigReader($this->config, 'logward'))->section('correlation');
+        $reader->onlyKeys(['enabled', 'header', 'trust_header', 'response_header', 'route', 'user', 'trace']);
+
+        if (! $reader->bool('enabled', false)) {
+            return new CorrelationSettings;
+        }
+
+        $header = $reader->string('header', 'X-Request-Id');
+
+        if (preg_match('/^[A-Za-z0-9\-]{1,64}$/', $header) !== 1) {
+            throw ConfigurationException::invalidValue($reader->path('header'), 'an HTTP header name', $header);
+        }
+
+        $user = $reader->toArray()['user'] ?? 'hash';
+
+        if ($user === false) {
+            $user = null;
+        } elseif ($user !== 'hash' && $user !== 'id') {
+            throw ConfigurationException::invalidValue($reader->path('user'), 'hash, id or false', $user);
+        }
+
+        if ($user === 'hash' && $this->appKey === null) {
+            throw new ConfigurationException(
+                'Logward config "correlation.user" is "hash", which uses APP_KEY as its key, but APP_KEY is not set. Set APP_KEY, or set correlation.user to "id" or false.',
+            );
+        }
+
+        return new CorrelationSettings(
+            enabled: true,
+            header: $header,
+            trustHeader: $reader->bool('trust_header', true),
+            responseHeader: $reader->bool('response_header', true),
+            route: $reader->bool('route', true),
+            user: $user,
+            trace: $reader->bool('trace', true),
+            userHashKey: $user === 'hash' ? $this->appKey : null,
         );
     }
 
@@ -192,10 +262,17 @@ final class ConfigCompiler
             $sampling[$this->level($levelName, $path)->value] = (float) $rate;
         }
 
+        $scope = $reader->string('rate_limit_scope', 'process');
+
+        if (! in_array($scope, ['process', 'shared'], true)) {
+            throw ConfigurationException::invalidValue($reader->path('rate_limit_scope'), 'process or shared', $scope);
+        }
+
         return new GateSettings(
             sampling: $sampling,
             rateLimit: $reader->int('rate_limit', 0, 0),
             dedupe: $reader->bool('dedupe', false),
+            sharedRateLimit: $scope === 'shared',
         );
     }
 
@@ -246,6 +323,22 @@ final class ConfigCompiler
      */
     private function requiredKeyRing(string $section, string $envName, string $requestedBy): KeyRing
     {
+        return $this->optionalKeyRing($section) ?? throw new ConfigurationException(sprintf(
+            'Logward %s is on but no key is set. Run "php artisan logward:key --type=%s" and set %s.',
+            $requestedBy,
+            $section,
+            $envName,
+        ));
+    }
+
+    /**
+     * The key ring for security.encryption or security.integrity, or null
+     * when no key is set. Built once per compiler.
+     *
+     * @throws ConfigurationException When a key is set but invalid.
+     */
+    private function optionalKeyRing(string $section): ?KeyRing
+    {
         if (! array_key_exists($section, $this->keyRings)) {
             $security = $this->map($this->config, 'security', 'security', []);
             $securityReader = new ConfigReader($security, 'security');
@@ -258,12 +351,7 @@ final class ConfigCompiler
             );
         }
 
-        return $this->keyRings[$section] ?? throw new ConfigurationException(sprintf(
-            'Logward %s is on but no key is set. Run "php artisan logward:key --type=%s" and set %s.',
-            $requestedBy,
-            $section,
-            $envName,
-        ));
+        return $this->keyRings[$section];
     }
 
     /**

@@ -21,10 +21,12 @@ A secure, high volume log driver for Laravel. Logward redacts personal data befo
 * **Any HTTP endpoint**, with optional HMAC request signing.
 * **Resilient delivery**: retries with backoff and jitter, Retry-After support, a circuit breaker shared across workers, automatic splitting of oversized batches, and partial failure tracking so nothing is lost or sent twice.
 * **Three delivery modes**: send directly, through a Laravel queue, or spool to disk and ship from a separate worker so requests never wait on the network.
-* **Volume controls**: per level sampling, folding of repeated messages, and a per process rate limit against log floods.
+* **Request correlation**: a request id, the route, a keyed hash of the user and OpenTelemetry trace ids on every record, carried into queued jobs.
+* **Volume controls**: per level sampling, folding of repeated messages, and a rate limit against log floods, per process or shared across workers.
 * **Operations tools**: `logward:ship`, `logward:replay`, `logward:test`, `logward:status`, and a section in `php artisan about`.
 * **Built for volume**: config is compiled once, records below the channel level skip all processing, each record is formatted once, and lines are written in batches through one reused file handle.
 * **Never breaks your app**: failed batches go to a fallback file, internal errors go to a rate limited `error_log` notice, and nothing is thrown at the code that called `Log::info()`.
+* **Testing helper**: `Logward::fake()` records what would be sent, after redaction, with assertions such as `assertNeverSent('jane@example.com')`.
 * **Extensible**: add your own destinations and processors.
 
 ## Requirements
@@ -351,6 +353,18 @@ Schedule::command('logward:ship --max-time=55')->everyMinute()->withoutOverlappi
 * Lines the service refuses (400, 413, 422, or too large) move to a `failed` folder next to the spool so they never block what comes after. Everything else, including bad credentials, stays in the spool until it goes through, so fixing the config is enough.
 * Several shippers can run at once; a lock per destination stops them sending the same batch twice.
 * When the disk has less than `LOGWARD_SPOOL_MIN_FREE_MB` (512 MB by default) free, batches go to the fallback file instead.
+* The shipper lists the spool once and works through that list, so a large backlog does not slow every pass down.
+
+#### Encrypting the spool
+
+Spool files hold redacted but readable logs. To keep them unreadable on disk:
+
+```dotenv
+LOGWARD_SPOOL_ENCRYPT=true
+LOGWARD_ENCRYPTION_KEY=base64:...   # php artisan logward:key --type=encryption
+```
+
+Every line is then encrypted with AES 256 GCM before it is written, in files ending `.batch.enc`, and `logward:ship` decrypts them in memory just before sending. Destinations receive the same records as without encryption. Lines kept for a retry and lines moved to the `failed` folder stay encrypted. Turning the flag off later is safe: as long as the key is still set, the shipper still reads files that were written encrypted. A file that cannot be decrypted (wrong key, edited) is moved to the `failed` folder unchanged.
 
 In a local test, writing to the spool cost about 0.5 microseconds per record on the request side.
 
@@ -366,6 +380,36 @@ Each batch is a `ShipLogBatch` job. The job never throws, so a failing destinati
 
 Queue drivers limit message size. Amazon SQS accepts 256 KB, so with SQS keep `LOGWARD_BATCH_BYTES` well below that (for example 200000).
 
+## Request correlation
+
+Turn it on to tie every log line of a request, and of the jobs it dispatches, together:
+
+```dotenv
+LOGWARD_CORRELATION=true
+```
+
+Each request then adds these fields to the `extra` of its records:
+
+| Field | Value |
+| --- | --- |
+| `request_id` | The incoming `X-Request-Id` header if it is valid, otherwise a new UUID (version 7, so ids sort by time) |
+| `route` | The route name, or the method and URI pattern such as `GET orders/{order}` |
+| `user_hash` | A keyed hash of the signed in user's id (HMAC SHA 256 with `APP_KEY`, first 16 hex characters) |
+| `trace_id`, `span_id` | The active OpenTelemetry span, when the OpenTelemetry API is installed |
+| `trace_id`, `parent_span_id` | Otherwise, from a W3C `traceparent` header sent by a proxy or another service |
+
+The request id is also sent back in the `X-Request-Id` response header, so a user reporting an error can quote it.
+
+How it works: a global middleware, added only when correlation is on, puts the fields in [Laravel's Context](https://laravel.com/docs/context). Laravel adds Context to every log record, on every channel, and passes it to queued jobs, so a job's logs carry the request id of the request that dispatched it. A request id your app puts in Context first is kept.
+
+Details:
+
+* Incoming request ids are accepted only if they are 1 to 128 letters, digits, `.`, `_`, `:` or `-`; anything else is replaced. Set `LOGWARD_TRUST_REQUEST_ID=false` to always generate one, and `LOGWARD_REQUEST_ID_HEADER` to use another header.
+* The user is recorded once a guard has loaded them. Logging never triggers an authentication query. Guards that fire Laravel's `Authenticated` event (the session guard) are picked up at once; request guards such as Sanctum's are picked up at the next log call after authentication.
+* `LOGWARD_CORRELATION_USER=id` records the plain id as `user_id` instead, and `false` leaves users out. Changing `APP_KEY` changes every user hash.
+* The `minimal` profile, which drops `extra`, still keeps these fields.
+* PII redaction leaves `trace_id`, `span_id`, `parent_span_id` and `user_hash` alone when they hold plain hex ids, so a run of digits in an id is never masked as a card number.
+
 ## Volume controls
 
 ```php
@@ -373,12 +417,15 @@ Queue drivers limit message size. Amazon SQS accepts 256 KB, so with SQS keep `L
     'production' => [
         'sampling' => ['debug' => 0.1, 'info' => 0.5],  // keep 10% of debug and half of info
         'dedupe' => true,                               // fold repeats into "repeated N more time(s)"
-        'rate_limit' => 1000,                           // at most 1000 records per second per process
+        'rate_limit' => 1000,                           // at most 1000 records per second
+        'rate_limit_scope' => 'shared',                 // count across all workers (default: 'process')
     ],
 ],
 ```
 
 All three run before any processing, so dropped records cost almost nothing. Levels not listed under `sampling` are always kept. Folded repeats and records dropped by the rate limit are reported in summary records, so you always know something was left out.
+
+The rate limit counts per PHP process by default. With `rate_limit_scope` set to `shared` (or `LOGWARD_RATE_LIMIT_SCOPE=shared`), every worker counts against one total in your cache store. Workers reserve a tenth of the limit at a time, so this costs one cache call per block, not per record; the shared total can fall slightly short of the limit but never goes above it. If the cache is unavailable, each process falls back to its own count. Sampling needs no sharing: a random 10% sample is 10% whatever the number of processes.
 
 ## Fallback files and replay
 
@@ -389,7 +436,22 @@ php artisan logward:replay datadog --dry-run   # count the lines
 php artisan logward:replay datadog
 ```
 
-The file is moved aside first, so new failures start a fresh file while the replay runs. Nothing is deleted: the original is kept as `*.replayed-<time>`, and lines that still fail are written to `*.unsent-<time>`, which you can replay with `--file`.
+The file is moved aside first, so new failures start a fresh file while the replay runs. Lines that still fail go back into the fallback file for the next replay. The replayed copy is kept as `*.replayed-<time>` unless you add `--delete-after`.
+
+To replay every destination of every channel at once:
+
+```bash
+php artisan logward:replay --all --delete-after
+```
+
+To have Laravel's scheduler do that on its own, so fallback files drain once a destination recovers:
+
+```dotenv
+LOGWARD_REPLAY_SCHEDULE=true
+LOGWARD_REPLAY_EVERY_MINUTES=5
+```
+
+This needs the scheduler running (`php artisan schedule:work`, or the usual cron entry). A destination that is still down fails fast through its circuit breaker, and its lines simply wait for the next run.
 
 ## Artisan commands
 
@@ -398,7 +460,7 @@ The file is moved aside first, so new failures start a fresh file while the repl
 | `logward:test [channel]` | Sends one test record straight to every destination and reports each result |
 | `logward:status` | Shows each channel's settings, spool backlog, refused batches and fallback files |
 | `logward:ship` | Sends spooled batches (`--once`, `--max-time`, `--sleep`, `--channel`) |
-| `logward:replay {destination}` | Resends a fallback file (`--channel`, `--file`, `--dry-run`) |
+| `logward:replay {destination}` | Resends a fallback file (`--channel`, `--all`, `--file`, `--dry-run`, `--delete-after`) |
 | `logward:key` | Creates an encryption or integrity key |
 | `logward:decrypt {path}` | Decrypts an encrypted log file |
 | `logward:verify {paths}` | Checks the hash chain of log files |
@@ -449,11 +511,48 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 * Lost encryption keys mean unreadable logs. Back them up.
 * In `direct` mode, network sends happen in the PHP process: at the end of each request (after the response is sent under PHP-FPM), after each queued job, and whenever a buffer fills. A buffer that fills mid request adds the send time to that request. Use `spool` or `queue` delivery to keep the network out of requests.
 * Azure Monitor and Datadog accept a request before indexing it. A successful response means accepted, not yet searchable.
-* Fallback files are not resent automatically; run `logward:replay` once the destination is healthy.
-* Sampling, deduplication and the rate limit work per PHP process. Under PHP-FPM each request starts fresh, so they mainly protect against floods within one request or job.
-* The spool keeps logs on local disk until shipped. They are redacted (if PII is on) but not encrypted unless the destination has `encrypt` on; the spool directory is created readable by its owner and group only.
+* Fallback files are replayed automatically only when `LOGWARD_REPLAY_SCHEDULE` is on; otherwise run `logward:replay`.
+* Deduplication folds repeats within one PHP process; it does not compare records across workers.
+* Fallback files are not encrypted unless the destination itself has `encrypt` on.
+* Trace ids are recorded as `trace_id`; they are not yet mapped to Datadog's `dd.trace_id` or Azure Monitor's `operation_Id`, so those services do not link the logs to their own traces on their own.
 
-## Testing
+## Testing your app
+
+`Logward::fake()` replaces every destination with an in memory recorder for the rest of the test. Correlation, profiles, redaction and sampling still run, so you check exactly what would have been sent:
+
+```php
+use Illuminate\Support\Facades\Log;
+use Logward\Facades\Logward;
+
+it('never sends the customer email', function () {
+    Logward::fake();
+
+    Log::channel('secure')->info('Order placed by jane@example.com');
+
+    Logward::assertLogged('Order placed by [REDACTED]');
+    Logward::assertNeverSent('jane@example.com');
+});
+```
+
+| Method | Checks |
+| --- | --- |
+| `assertLogged($match, $destination = null)` | At least one record matches |
+| `assertLoggedTimes($match, $times, $destination = null)` | Exactly that many records match |
+| `assertNotLogged($match, $destination = null)` | No record matches |
+| `assertNothingLogged($destination = null)` | Nothing was sent |
+| `assertNeverSent($text)` | The text appears in no line sent anywhere, including context and extra |
+| `records($destination = null)` | Returns the sent records as arrays |
+| `lines($destination = null)` | Returns the sent lines exactly as a destination would receive them |
+
+`$match` is a message, compared exactly, or a closure that receives each record as an array and returns true for a match. `$destination` is a destination name such as `datadog`, or a channel and name such as `production/datadog`; leave it out to check every destination. A record sent to two destinations counts once for each.
+
+Details:
+
+* Channels Laravel built before the call are rebuilt, so the fake catches everything logged after `Logward::fake()`. Records buffered before it still go to the real destinations.
+* The fake records plain lines: queue and spool delivery, encryption and the hash chain are skipped.
+* Buffers are flushed before every assertion, so there is nothing to flush by hand.
+
+## Developing Logward
 
 ```bash
 composer install
@@ -470,6 +569,7 @@ On every pull request, CI benchmarks the base branch and the pull request on the
 3. **Cloud destinations** (done): Azure Monitor Logs Ingestion API, Datadog, signed HTTP, retries and circuit breaker
 4. **Reliability** (done): queue mode, spool and ship, fallback replay, volume controls, Artisan tools
 5. **Version 1.0** (released): stable configuration and API; live verification of Azure Monitor and Datadog continues through user reports
+6. **Version 1.1** (in progress): spool encryption, shared rate limit, scheduled replay, request correlation, and `Logward::fake()` for testing
 
 ## Support
 

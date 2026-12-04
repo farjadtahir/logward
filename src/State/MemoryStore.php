@@ -41,4 +41,22 @@ final class MemoryStore implements StateStore
     {
         unset($this->items[$key]);
     }
+
+    public function increment(string $key, int $by, int $ttlSeconds): int
+    {
+        $current = $this->get($key);
+
+        if ($current === null) {
+            $value = $by;
+            $this->put($key, (string) $value, $ttlSeconds);
+
+            return $value;
+        }
+
+        $value = (int) $current + $by;
+        // Keep the original expiry, as a cache counter would.
+        $this->items[$key]['value'] = (string) $value;
+
+        return $value;
+    }
 }

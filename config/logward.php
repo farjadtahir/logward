@@ -216,6 +216,7 @@ return [
     |
     | min_free_mb         stop spooling (use the fallback file) below this much free disk
     | ship_batch_records  most records the shipper sends per request cycle
+    | encrypt             encrypt spool files at rest (needs LOGWARD_ENCRYPTION_KEY)
     |
     */
 
@@ -223,6 +224,53 @@ return [
         'path' => env('LOGWARD_SPOOL_PATH', storage_path('logward/spool')),
         'min_free_mb' => (int) env('LOGWARD_SPOOL_MIN_FREE_MB', 512),
         'ship_batch_records' => 1000,
+        'encrypt' => env('LOGWARD_SPOOL_ENCRYPT', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Scheduled replay
+    |--------------------------------------------------------------------------
+    |
+    | With schedule on, Laravel's scheduler runs
+    | "logward:replay --all --delete-after" every every_minutes minutes, so
+    | fallback files drain on their own once destinations recover. Needs the
+    | scheduler running (php artisan schedule:work, or the usual cron entry).
+    |
+    */
+
+    'replay' => [
+        'schedule' => env('LOGWARD_REPLAY_SCHEDULE', false),
+        'every_minutes' => (int) env('LOGWARD_REPLAY_EVERY_MINUTES', 5),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Request correlation
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, each request gets a request id, and these fields are put
+    | in Laravel's Context: they appear in the "extra" of every record, on
+    | every channel, and travel into queued jobs the request dispatches.
+    |
+    | header            incoming request id header, echoed on the response
+    | trust_header      reuse a valid incoming id instead of generating one
+    | response_header   send the request id back on the response
+    | route             add the route name, or method and URI pattern
+    | user              hash: keyed hash of the user id (needs APP_KEY)
+    |                   id: the user id itself; false: leave users out
+    | trace             add trace ids from OpenTelemetry or a traceparent header
+    |
+    */
+
+    'correlation' => [
+        'enabled' => env('LOGWARD_CORRELATION', false),
+        'header' => env('LOGWARD_REQUEST_ID_HEADER', 'X-Request-Id'),
+        'trust_header' => env('LOGWARD_TRUST_REQUEST_ID', true),
+        'response_header' => true,
+        'route' => true,
+        'user' => env('LOGWARD_CORRELATION_USER', 'hash'),
+        'trace' => true,
     ],
 
     /*
@@ -276,7 +324,9 @@ return [
     |               Local file destinations are always written directly.
     | queue         connection, queue, tries and backoff (seconds) for queue delivery
     | sampling      share of records kept per level, e.g. ['debug' => 0.1]
-    | rate_limit    most records per second per process (0 for no limit)
+    | rate_limit    most records per second (0 for no limit)
+    | rate_limit_scope  process: counted in each PHP process (default)
+    |               shared: counted across all workers through the state store
     | dedupe        fold runs of identical records into one plus a count
     | fallback      where failed batches are kept; "{destination}" gives each
     |               destination its own file; false to only use error_log
@@ -306,6 +356,7 @@ return [
             ],
             'sampling' => [],
             'rate_limit' => (int) env('LOGWARD_RATE_LIMIT', 0),
+            'rate_limit_scope' => env('LOGWARD_RATE_LIMIT_SCOPE', 'process'),
             'dedupe' => env('LOGWARD_DEDUPE', false),
             'fallback' => [
                 'path' => storage_path('logs/logward-fallback-{destination}.log'),

@@ -144,7 +144,7 @@ it('replays a fallback file and keeps the original', function (): void {
     file_put_contents($fallback, jsonLine(1).jsonLine(2));
 
     $this->artisan('logward:replay', ['destination' => 'datadog'])
-        ->expectsOutputToContain('Sent 2 line(s)')
+        ->expectsOutputToContain('[production/datadog] sent 2 line(s)')
         ->assertSuccessful();
 
     expect(is_file($fallback))->toBeFalse()
@@ -152,7 +152,7 @@ it('replays a fallback file and keeps the original', function (): void {
         ->and(FakeHttpClient::records($client->requests[0]))->toHaveCount(2);
 });
 
-it('writes lines that still fail during a replay to an unsent file', function (): void {
+it('puts lines that still fail during a replay back in the fallback file', function (): void {
     ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(503)), 'direct');
     file_put_contents($fallback, jsonLine(1).jsonLine(2));
 
@@ -160,10 +160,78 @@ it('writes lines that still fail during a replay to an unsent file', function ()
         ->expectsOutputToContain('2 line(s) could not be sent')
         ->assertFailed();
 
-    $unsent = glob($fallback.'.unsent-*');
+    expect(file_get_contents($fallback))->toBe(jsonLine(1).jsonLine(2))
+        ->and(glob($fallback.'.replayed-*'))->toHaveCount(1);
+});
 
-    expect($unsent)->toHaveCount(1)
-        ->and(file_get_contents($unsent[0]))->toBe(jsonLine(1).jsonLine(2));
+it('replays every destination with --all and deletes the replayed copies', function (): void {
+    $client = new FakeHttpClient;
+    ['fallback' => $fallback] = useDelivery($client, 'direct');
+    file_put_contents($fallback, jsonLine(1).jsonLine(2));
+
+    $this->artisan('logward:replay', ['--all' => true, '--delete-after' => true])
+        ->expectsOutputToContain('[production/datadog] sent 2 line(s)')
+        ->assertSuccessful();
+
+    expect(glob(dirname($fallback).'/*'))->toBe([])
+        ->and(FakeHttpClient::records($client->requests[0]))->toHaveCount(2);
+});
+
+it('says so when --all finds nothing to replay', function (): void {
+    useDelivery(new FakeHttpClient, 'direct');
+
+    $this->artisan('logward:replay', ['--all' => true])->expectsOutputToContain('No fallback files to replay')->assertSuccessful();
+});
+
+it('keeps lines in the fallback file when an automatic replay still fails', function (): void {
+    ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(503)), 'direct');
+    file_put_contents($fallback, jsonLine(1));
+
+    $this->artisan('logward:replay', ['--all' => true, '--delete-after' => true])->assertFailed();
+
+    expect(file_get_contents($fallback))->toBe(jsonLine(1))
+        ->and(glob($fallback.'.*'))->toBe([]);
+});
+
+it('registers the scheduled replay only when enabled', function (): void {
+    $replayEvents = function (): array {
+        $schedule = app(Illuminate\Console\Scheduling\Schedule::class);
+
+        return array_values(array_filter(
+            $schedule->events(),
+            fn ($event): bool => str_contains((string) $event->command, 'logward:replay --all --delete-after'),
+        ));
+    };
+
+    expect($replayEvents())->toBe([]);
+
+    config()->set('logward.replay', ['schedule' => true, 'every_minutes' => 10]);
+    app()->forgetInstance(Illuminate\Console\Scheduling\Schedule::class);
+
+    $events = $replayEvents();
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->expression)->toBe('*/10 * * * *');
+});
+
+it('encrypts the spool when asked and ships plain records', function (): void {
+    $client = new FakeHttpClient;
+    ['spool' => $spool] = useDelivery($client, 'spool');
+    config()->set('logward.spool.encrypt', true);
+    config()->set('logward.security', ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]]);
+
+    Log::channel('secure')->info('payment by jane@example.com');
+    flushLogward();
+
+    $files = SpoolShipper::pendingFiles($spool);
+
+    expect($files)->toHaveCount(1)
+        ->and($files[0])->toEndWith('.batch.enc')
+        ->and(file_get_contents($files[0]))->not->toContain('jane');
+
+    $this->artisan('logward:ship', ['--once' => true])->assertSuccessful();
+
+    expect(FakeHttpClient::records($client->requests[0])[0]['message'])->toBe('payment by jane@example.com');
 });
 
 it('counts lines in a dry run without sending', function (): void {
