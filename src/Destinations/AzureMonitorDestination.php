@@ -12,7 +12,6 @@ use Logward\Exceptions\DestinationException;
 use Logward\Support\ConfigReader;
 use Logward\Transport\HttpDependencies;
 use Logward\Transport\HttpOptions;
-use Logward\Transport\HttpRequest;
 use Logward\Transport\HttpSender;
 
 /**
@@ -155,7 +154,7 @@ final class AzureMonitorDestination extends AbstractHttpDestination
 
         $body = $this->compress($body, $headers);
 
-        $this->sender->send(new HttpRequest('POST', $this->url, $headers, $body, $this->options->timeout, $this->options->connectTimeout));
+        $this->postBody($this->url, $headers, $body);
     }
 
     private static function clientSecretCredential(

@@ -6,6 +6,7 @@ Setup guides for every built in destination. For every config key, see [configur
 * [Azure Monitor Logs](#azure-monitor-logs)
 * [Datadog](#datadog)
 * [Elasticsearch and OpenSearch](#elasticsearch-and-opensearch)
+* [Splunk](#splunk)
 * [Grafana Loki](#grafana-loki)
 * [Any HTTP endpoint](#any-http-endpoint)
 * [Writing your own destination](#writing-your-own-destination)
@@ -17,7 +18,7 @@ Add the destination to a channel in `config/logward.php`:
 ```php
 'channels' => [
     'production' => [
-        'destinations' => ['local', 'azure'],   // or 'datadog', 'elasticsearch', 'loki', 'http'
+        'destinations' => ['local', 'azure'],   // or 'datadog', 'elasticsearch', 'splunk', 'loki', 'http'
         // ...
     ],
 ],
@@ -157,6 +158,44 @@ docker run -d --name es -p 9200:9200 -e discovery.type=single-node -e xpack.secu
 php artisan logward:test
 curl 'http://localhost:9200/logs-laravel-default/_search?pretty'
 ```
+
+## Splunk
+
+> Built to Splunk's documented HTTP Event Collector API and covered by automated tests, but not yet verified against a live Splunk instance. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+
+Create an HTTP Event Collector token in Splunk (Settings, Data inputs, HTTP Event Collector), with indexer acknowledgment turned off, then:
+
+```dotenv
+LOGWARD_SPLUNK_URL=https://splunk.example.com:8088
+LOGWARD_SPLUNK_TOKEN=00000000-0000-0000-0000-000000000000
+LOGWARD_SPLUNK_INDEX=main                # optional; must be allowed for the token
+```
+
+Each record becomes one event, with the record itself as the event and its own time. `host`, `source` (`laravel`) and `sourcetype` (`_json`) are set on every event, so Splunk extracts the JSON fields at search time:
+
+```
+index=main sourcetype=_json level=error | stats count by channel
+```
+
+To filter fast on request and trace ids, send them as indexed fields:
+
+```dotenv
+LOGWARD_SPLUNK_INDEXED_FIELDS=request_id,trace_id
+```
+
+```
+index=main request_id::01938c2a-7f5e-7d41-9b3a-5c2e8f1a0b6d
+```
+
+When one event in a batch is refused for its content, HEC stores the events before it and reports its position. Logward sets only that event aside and sends the ones after it again, so one bad record does not cost the rest of the batch. Errors that concern every event, such as an index the token may not write to, refuse the batch as a whole.
+
+**Certificates.** HEC on Splunk Enterprise often uses Splunk's own default certificate, which is not issued for your host name, so Logward's certificate check fails against it. Install a certificate for the HEC host name instead. If it is signed by your own certificate authority, point `ca_file` at that authority's certificate:
+
+```dotenv
+LOGWARD_SPLUNK_CA_FILE=/etc/ssl/certs/company-root-ca.pem
+```
+
+Indexer acknowledgment is not supported: with it on, HEC asks for a channel id that Logward does not send.
 
 ## Grafana Loki
 

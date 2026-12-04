@@ -52,7 +52,7 @@ Every destination:
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `driver` | string | | `file`, `azure_monitor`, `datadog`, `elasticsearch`, `opensearch`, `loki`, `http`, or a custom driver |
+| `driver` | string | | `file`, `azure_monitor`, `datadog`, `elasticsearch`, `opensearch`, `splunk`, `loki`, `http`, or a custom driver |
 | `encrypt` | bool | `false` | Needs `security.encryption` |
 | `hash_chain` | bool | `false` | Needs `security.integrity` |
 
@@ -68,7 +68,7 @@ Every destination:
 
 Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` from `LOGWARD_FILE_HASH_CHAIN`.
 
-### Every network destination (azure_monitor, datadog, elasticsearch, loki, http)
+### Every network destination (azure_monitor, datadog, elasticsearch, splunk, loki, http)
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -81,6 +81,7 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `retry.max_delay_ms` | int, 0 or more | `2000` | Longest single wait; a longer Retry-After pauses the destination instead |
 | `circuit.threshold` | int, 1 or more | `5` | Failed batches in a row before pausing |
 | `circuit.cooldown` | int, 1 or more | `30` | Seconds paused |
+| `ca_file` | path or null | none | CA bundle to trust instead of the system's, for a server with a private certificate authority. Certificates are still verified |
 
 ### azure_monitor
 
@@ -120,6 +121,21 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `api_key` | string or null | none | `LOGWARD_ELASTICSEARCH_API_KEY` | The encoded key; not together with `username` |
 | `username`, `password` | string or null | none | `LOGWARD_ELASTICSEARCH_USERNAME`, `LOGWARD_ELASTICSEARCH_PASSWORD` | Basic auth |
 | `max_batch_bytes` | int, 1024 or more | `5000000` | | |
+| `max_batch_records` | int, 1 or more | `1000` | | |
+
+### splunk
+
+| Key | Type | Default | Env | Notes |
+| --- | --- | --- | --- | --- |
+| `url` | https URL (http for localhost) | | `LOGWARD_SPLUNK_URL` | HEC base URL; `/services/collector/event` is added if missing |
+| `allow_http` | bool | `false` | | Allow plain http to any host, for a private network |
+| `token` | string | | `LOGWARD_SPLUNK_TOKEN` | The HEC token |
+| `index` | string or null | token default | `LOGWARD_SPLUNK_INDEX` | Must be allowed for the token |
+| `source` | string | `laravel` | `LOGWARD_SPLUNK_SOURCE` | |
+| `sourcetype` | string | `_json` | `LOGWARD_SPLUNK_SOURCETYPE` | |
+| `host` | string or null | server host name | `LOGWARD_SPLUNK_HOST` | |
+| `indexed_fields` | list or comma separated string | none | `LOGWARD_SPLUNK_INDEXED_FIELDS` | Extra fields sent as indexed fields |
+| `max_batch_bytes` | int, 1024 or more | `1000000` | | |
 | `max_batch_records` | int, 1 or more | `1000` | | |
 
 ### loki

@@ -8,6 +8,7 @@ use Logward\Contracts\StateStore;
 use Logward\Destinations\DestinationRegistry;
 use Logward\Destinations\ElasticsearchDestination;
 use Logward\Destinations\LokiDestination;
+use Logward\Destinations\SplunkDestination;
 use Logward\Exceptions\ConfigurationException;
 use Logward\State\CacheStore;
 use Logward\State\MemoryStore;
@@ -84,6 +85,7 @@ it('registers every network driver', function (): void {
         ->and($registry->has('datadog'))->toBeTrue()
         ->and($registry->has('elasticsearch'))->toBeTrue()
         ->and($registry->has('opensearch'))->toBeTrue()
+        ->and($registry->has('splunk'))->toBeTrue()
         ->and($registry->has('loki'))->toBeTrue()
         ->and($registry->has('http'))->toBeTrue();
 });
@@ -106,4 +108,15 @@ it('builds Elasticsearch from the shipped config once a URL is set', function ()
     ElasticsearchDestination::fromConfig('elasticsearch', $config, fakeHttp($client))->send([jsonLine(1)]);
 
     expect($client->requests[0]->url)->toStartWith('https://search.example.com/logs-laravel-default/_bulk?');
+});
+
+it('builds Splunk from the shipped config once a URL and token are set', function (): void {
+    $config = (require __DIR__.'/../../config/logward.php')['destinations']['splunk'];
+    $config['url'] = 'https://splunk.example.com:8088';
+    $config['token'] = 'hec-token';
+    $client = new FakeHttpClient;
+
+    SplunkDestination::fromConfig('splunk', $config, fakeHttp($client))->send([jsonLine(1)]);
+
+    expect($client->requests[0]->url)->toBe('https://splunk.example.com:8088/services/collector/event');
 });

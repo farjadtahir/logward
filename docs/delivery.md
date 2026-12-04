@@ -85,7 +85,7 @@ Azure tokens and the circuit breaker state live in your default cache store, so 
 ## Network safety
 
 * Destination URLs must use HTTPS (plain HTTP is accepted only for localhost), may not contain credentials, and are checked when the channel starts.
-* Certificates are always verified, TLS 1.2 is the minimum, and redirects are never followed.
+* Certificates are always verified, TLS 1.2 is the minimum, and redirects are never followed. For a server whose certificate comes from your own certificate authority, set `ca_file` on the destination to that authority's certificate; verification stays on.
 * `LOGWARD_ALLOWED_HOSTS` restricts where logs may go, for example `*.ingest.monitor.azure.com,http-intake.logs.datadoghq.eu`. A channel pointing anywhere else refuses to start.
 * API keys, client secrets, signing secrets and tokens are hidden from `var_dump` and `print_r` output.
 

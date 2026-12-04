@@ -4,7 +4,14 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+* Splunk destination (`driver` `splunk`) through the HTTP Event Collector: one event per record with the record's own time, `host`, `source`, `sourcetype` and `index` from config, and optional indexed fields from `extra`. When HEC refuses one event for its content, only that event is set aside and the events after it are sent again.
+* `ca_file` on every network destination: a CA bundle to trust for a server with a private certificate authority. Certificates are still verified.
+
+### Changed
+
+* A refused payload (HTTP 400, 413 or 422) no longer counts towards a destination's circuit breaker, since it says nothing about the service's health. Only 413 was excluded before. Authentication errors and server errors still count.
 
 ## 1.2.0 (2026-12-04)
 

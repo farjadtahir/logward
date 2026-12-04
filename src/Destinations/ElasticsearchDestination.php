@@ -9,7 +9,6 @@ use Logward\Exceptions\DestinationException;
 use Logward\Support\ConfigReader;
 use Logward\Transport\HttpDependencies;
 use Logward\Transport\HttpOptions;
-use Logward\Transport\HttpRequest;
 use Logward\Transport\HttpResponse;
 use Logward\Transport\HttpSender;
 use SensitiveParameter;
@@ -162,7 +161,7 @@ final class ElasticsearchDestination extends AbstractHttpDestination
 
         $body = $this->compress(self::body($lines), $headers);
 
-        $response = $this->sender->send(new HttpRequest('POST', $this->url, $headers, $body, $this->options->timeout, $this->options->connectTimeout));
+        $response = $this->postBody($this->url, $headers, $body);
 
         $this->checkItems($response, $lines);
     }

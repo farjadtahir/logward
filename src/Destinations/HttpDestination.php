@@ -8,7 +8,6 @@ use Logward\Exceptions\ConfigurationException;
 use Logward\Support\ConfigReader;
 use Logward\Transport\HttpDependencies;
 use Logward\Transport\HttpOptions;
-use Logward\Transport\HttpRequest;
 use Logward\Transport\HttpSender;
 use SensitiveParameter;
 
@@ -132,6 +131,6 @@ final class HttpDestination extends AbstractHttpDestination
             $headers['X-Logward-Signature'] = 'sha256='.hash_hmac('sha256', $timestamp.'.'.$body, $this->signingSecret);
         }
 
-        $this->sender->send(new HttpRequest('POST', $this->url, $headers, $body, $this->options->timeout, $this->options->connectTimeout));
+        $this->postBody($this->url, $headers, $body);
     }
 }

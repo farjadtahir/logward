@@ -14,8 +14,9 @@ use Logward\Exceptions\DestinationException;
  *
  * Retried: network failures, 408, 429 and 5xx. Not retried: other 4xx,
  * because sending the same thing again cannot fix bad credentials or a
- * malformed payload. 413 is reported without touching the circuit breaker,
- * because it is about one payload, not the health of the destination.
+ * malformed payload. A refused payload (400, 413, 422) is reported without
+ * touching the circuit breaker, because it is about that payload, not the
+ * health of the destination.
  */
 final class HttpSender
 {
@@ -88,7 +89,7 @@ final class HttpSender
                 }
             }
 
-            if ($status !== 413) {
+            if (! in_array($status, self::REJECTED_STATUSES, true)) {
                 $this->breaker?->recordFailure();
 
                 if ($retryAfter !== null && $retryAfter * 1000 > $this->retry->maxDelayMs) {
@@ -108,6 +109,7 @@ final class HttpSender
                 $networkError,
                 $status,
                 in_array($status, self::REJECTED_STATUSES, true),
+                $response?->body,
             );
         }
     }

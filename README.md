@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  <b>Redact personal data, encrypt logs at rest, and ship them to Datadog, Azure Monitor, Elasticsearch, Loki or any HTTP endpoint, without slowing your app down.</b>
+  <b>Redact personal data, encrypt logs at rest, and ship them to Datadog, Azure Monitor, Elasticsearch, Splunk, Loki or any HTTP endpoint, without slowing your app down.</b>
 </p>
 
-> **Status:** version 1.2.0. Every feature is covered by automated tests and stress runs. The Azure Monitor, Datadog, Elasticsearch, OpenSearch and Loki destinations follow each service's documented API but have not yet been verified against the live services. If you use one, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+> **Status:** version 1.2.0. Every feature is covered by automated tests and stress runs. The Azure Monitor, Datadog, Elasticsearch, OpenSearch, Splunk and Loki destinations follow each service's documented API but have not yet been verified against the live services. If you use one, please share how it went in a [live test report](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
 
 ## Contents
 
@@ -39,7 +39,7 @@
 | --- | --- |
 | No personal data in your logs | Emails, card numbers, tokens, passwords and your own identifiers are redacted before any destination sees them |
 | Logs nobody can read or alter on disk | AES 256 GCM encryption per line, plus a keyed hash chain that detects edited, deleted or reordered lines |
-| Logs in the service your team uses | Azure Monitor, Datadog, Elasticsearch, OpenSearch, Grafana Loki, any HTTP endpoint, or several at once |
+| Logs in the service your team uses | Azure Monitor, Datadog, Elasticsearch, OpenSearch, Splunk, Grafana Loki, any HTTP endpoint, or several at once |
 | No slowdown under load | Batching, one format pass per record, and spool or queue delivery that keeps the network out of requests |
 | No lost logs when a service is down | Retries, a circuit breaker, fallback files and automatic replay |
 | One thread through a request | A request id, route, user hash and trace ids on every line, carried into queued jobs |
@@ -224,6 +224,7 @@ it('never sends the customer email', function () {
 | `azure_monitor` | Azure Monitor Logs (Logs Ingestion API) | Client secret or managed identity | [Guide](docs/destinations.md#azure-monitor-logs) |
 | `datadog` | Datadog HTTP logs intake | API key | [Guide](docs/destinations.md#datadog) |
 | `elasticsearch`, `opensearch` | Elasticsearch or OpenSearch bulk API | API key or basic auth | [Guide](docs/destinations.md#elasticsearch-and-opensearch) |
+| `splunk` | Splunk HTTP Event Collector | HEC token | [Guide](docs/destinations.md#splunk) |
 | `loki` | Grafana Loki, self hosted or Grafana Cloud | Basic auth, bearer token, tenant header | [Guide](docs/destinations.md#grafana-loki) |
 | `http` | Any HTTP endpoint (NDJSON or JSON) | Optional HMAC request signing | [Guide](docs/destinations.md#any-http-endpoint) |
 
@@ -406,7 +407,7 @@ To add your own processor, list any invokable class that takes and returns a `Mo
 | Guide | Covers |
 | --- | --- |
 | [Configuration reference](docs/configuration.md) | Every key, its type, default and environment variable |
-| [Destinations](docs/destinations.md) | Setup for Azure Monitor, Datadog, Elasticsearch, OpenSearch, Loki and HTTP, and custom drivers |
+| [Destinations](docs/destinations.md) | Setup for Azure Monitor, Datadog, Elasticsearch, OpenSearch, Splunk, Loki and HTTP, and custom drivers |
 | [Encryption and tamper evidence](docs/security.md) | Keys, rotation, decrypting and verifying |
 | [Delivery and reliability](docs/delivery.md) | Spool, queue, retries, network safety, fallback files and error handling |
 | [Known limits](docs/limits.md) | What Logward does not do, or does only partly |
@@ -428,7 +429,8 @@ On every pull request, CI benchmarks the base branch and the pull request on the
 * **1.0** (released): redaction, profiles, encryption, tamper evidence, Azure Monitor, Datadog, HTTP, queue and spool delivery, fallback replay, volume controls
 * **1.1** (released): spool encryption, shared rate limit, scheduled replay, request correlation, `Logward::fake()`
 * **1.2** (released): Elasticsearch and OpenSearch, Grafana Loki, Datadog trace links, encrypted fallback files
-* **Planned:** Splunk HEC, AWS CloudWatch Logs, and a health check command
+* **Unreleased:** Splunk HTTP Event Collector, and a `ca_file` option for servers with a private certificate authority
+* **Planned:** AWS CloudWatch Logs, and a health check command
 
 Live verification of the cloud destinations continues through user reports.
 

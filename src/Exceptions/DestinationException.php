@@ -27,6 +27,7 @@ final class DestinationException extends LogwardException
     /**
      * @param  int|null  $status  HTTP status, when the failure came from an HTTP response.
      * @param  list<string>|null  $failedLines  The lines that were not delivered, or null for the whole batch.
+     * @param  string|null  $responseBody  The body of the failed HTTP response, for destinations that read error details from it.
      */
     public function __construct(
         string $message,
@@ -35,6 +36,7 @@ final class DestinationException extends LogwardException
         private readonly ?int $status = null,
         private readonly ?array $failedLines = null,
         private readonly bool $rejected = false,
+        private readonly ?string $responseBody = null,
     ) {
         parent::__construct($message, 0, $previous);
     }
@@ -46,6 +48,7 @@ final class DestinationException extends LogwardException
         ?Throwable $previous = null,
         ?int $status = null,
         bool $rejected = false,
+        ?string $responseBody = null,
     ): self {
         return new self(
             sprintf('Logward destination "%s" failed: %s', $destination, $reason),
@@ -54,6 +57,7 @@ final class DestinationException extends LogwardException
             $status,
             null,
             $rejected,
+            $responseBody,
         );
     }
 
@@ -87,6 +91,11 @@ final class DestinationException extends LogwardException
     public function status(): ?int
     {
         return $this->status;
+    }
+
+    public function responseBody(): ?string
+    {
+        return $this->responseBody;
     }
 
     /**

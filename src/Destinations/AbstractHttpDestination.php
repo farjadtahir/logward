@@ -7,6 +7,8 @@ namespace Logward\Destinations;
 use Logward\Contracts\Destination;
 use Logward\Exceptions\DestinationException;
 use Logward\Transport\HttpOptions;
+use Logward\Transport\HttpRequest;
+use Logward\Transport\HttpResponse;
 use Logward\Transport\HttpSender;
 use Logward\Transport\PayloadChunker;
 
@@ -112,6 +114,26 @@ abstract class AbstractHttpDestination implements Destination
      * @throws DestinationException
      */
     abstract protected function deliver(array $lines): void;
+
+    /**
+     * POST a body with the destination's timeouts and CA bundle.
+     *
+     * @param  array<string, string>  $headers
+     *
+     * @throws DestinationException
+     */
+    protected function postBody(string $url, array $headers, string $body): HttpResponse
+    {
+        return $this->sender->send(new HttpRequest(
+            'POST',
+            $url,
+            $headers,
+            $body,
+            $this->options->timeout,
+            $this->options->connectTimeout,
+            caFile: $this->options->caFile,
+        ));
+    }
 
     /**
      * Bytes the encoding adds per line; one comma for a JSON array.

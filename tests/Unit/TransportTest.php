@@ -133,12 +133,20 @@ it('opens the circuit for a long Retry-After', function (): void {
         ->and($breaker->allows())->toBeFalse();
 });
 
-it('does not count a 413 against the circuit', function (): void {
+it('does not count a refused payload against the circuit', function (int $status): void {
     $breaker = new CircuitBreaker(new MemoryStore, 'circuit:test', 1, 30);
-    $client = (new FakeHttpClient)->push(new HttpResponse(413));
+    $client = (new FakeHttpClient)->push(new HttpResponse($status));
 
     expect(fn () => testSender($client, $breaker)->send(testRequest()))->toThrow(DestinationException::class)
         ->and($breaker->allows())->toBeTrue();
+})->with([400, 413, 422]);
+
+it('still counts bad credentials against the circuit', function (): void {
+    $breaker = new CircuitBreaker(new MemoryStore, 'circuit:test', 1, 30);
+    $client = (new FakeHttpClient)->push(new HttpResponse(403));
+
+    expect(fn () => testSender($client, $breaker)->send(testRequest()))->toThrow(DestinationException::class)
+        ->and($breaker->allows())->toBeFalse();
 });
 
 it('splits batches by bytes and records and isolates lines that can never fit', function (): void {

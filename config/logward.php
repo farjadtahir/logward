@@ -114,8 +114,8 @@ return [
     |--------------------------------------------------------------------------
     |
     | Named places that records are sent to. Built in drivers: file,
-    | azure_monitor, datadog, elasticsearch (also as opensearch), loki and
-    | http; more can be registered with DestinationRegistry::extend().
+    | azure_monitor, datadog, elasticsearch (also as opensearch), splunk,
+    | loki and http; more can be registered with DestinationRegistry::extend().
     |
     | file driver:
     |   path            absolute path; with daily rotation the date is added before the extension
@@ -128,13 +128,14 @@ return [
     |   encrypt         encrypt every line with AES 256 GCM (needs security.encryption)
     |   hash_chain      add tamper evidence fields (needs security.integrity)
     |
-    | Network destinations (azure_monitor, datadog, elasticsearch, loki, http)
-    | also accept:
+    | Network destinations (azure_monitor, datadog, elasticsearch, splunk,
+    | loki, http) also accept:
     |   timeout             seconds per request (default 5)
     |   connect_timeout     seconds to connect (default 2)
     |   compress            gzip request bodies over 1 KB
     |   retry               attempts, base_delay_ms, max_delay_ms
     |   circuit             threshold (failed batches before pausing), cooldown (seconds)
+    |   ca_file             CA bundle to trust, for a server with a private certificate authority
     |
     | Only destinations a channel uses are checked, so unused ones below can
     | stay unconfigured.
@@ -188,6 +189,19 @@ return [
             'api_key' => env('LOGWARD_ELASTICSEARCH_API_KEY'),            // the encoded API key
             'username' => env('LOGWARD_ELASTICSEARCH_USERNAME'),          // or basic auth
             'password' => env('LOGWARD_ELASTICSEARCH_PASSWORD'),
+        ],
+
+        // Splunk, through the HTTP Event Collector.
+        'splunk' => [
+            'driver' => 'splunk',
+            'url' => env('LOGWARD_SPLUNK_URL'),                     // https://splunk.example.com:8088
+            'token' => env('LOGWARD_SPLUNK_TOKEN'),                 // the HEC token
+            'index' => env('LOGWARD_SPLUNK_INDEX'),                 // null uses the token's default index
+            'source' => env('LOGWARD_SPLUNK_SOURCE', 'laravel'),
+            'sourcetype' => env('LOGWARD_SPLUNK_SOURCETYPE', '_json'),
+            'host' => env('LOGWARD_SPLUNK_HOST'),                   // defaults to the server host name
+            'indexed_fields' => env('LOGWARD_SPLUNK_INDEXED_FIELDS'), // "request_id,trace_id"
+            'ca_file' => env('LOGWARD_SPLUNK_CA_FILE'),             // CA bundle for a private certificate
         ],
 
         // Grafana Loki, self hosted or Grafana Cloud, through the push API.

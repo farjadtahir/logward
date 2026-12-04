@@ -8,7 +8,6 @@ use Logward\Exceptions\ConfigurationException;
 use Logward\Support\ConfigReader;
 use Logward\Transport\HttpDependencies;
 use Logward\Transport\HttpOptions;
-use Logward\Transport\HttpRequest;
 use Logward\Transport\HttpSender;
 use SensitiveParameter;
 
@@ -220,7 +219,7 @@ final class LokiDestination extends AbstractHttpDestination
 
         $body = $this->compress($this->body($lines), $headers);
 
-        $this->sender->send(new HttpRequest('POST', $this->url, $headers, $body, $this->options->timeout, $this->options->connectTimeout));
+        $this->postBody($this->url, $headers, $body);
     }
 
     /**

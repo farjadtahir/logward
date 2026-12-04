@@ -69,6 +69,13 @@ final class CurlHttpClient implements HttpClient
             $options[CURLOPT_PROXY] = '';
         }
 
+        // Verification stays on; this only changes which authorities are trusted.
+        $caFile = $request->caFile;
+
+        if ($caFile !== null && $caFile !== '') {
+            $options[CURLOPT_CAINFO] = $caFile;
+        }
+
         curl_reset($handle);
         curl_setopt_array($handle, $options);
 
