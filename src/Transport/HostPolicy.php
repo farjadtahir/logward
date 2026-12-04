@@ -10,7 +10,8 @@ use Logward\Exceptions\ConfigurationException;
  * Rules every destination URL must pass before a channel will start.
  *
  *  - HTTPS only. Plain HTTP is accepted for localhost so you can test
- *    against a local collector.
+ *    against a local collector, and for any host when a destination opts
+ *    in with allow_http (meant for services on a private network).
  *  - No user name or password inside the URL, where they would end up in
  *    error messages.
  *  - When an allow list is set (logward.allowed_hosts), the host must be on
@@ -38,10 +39,11 @@ final class HostPolicy
 
     /**
      * @param  string  $path  Config path, for error messages.
+     * @param  bool  $allowHttp  Accept plain HTTP for any host, not only localhost.
      *
      * @throws ConfigurationException
      */
-    public function assertAllowed(string $url, string $path): void
+    public function assertAllowed(string $url, string $path, bool $allowHttp = false): void
     {
         $parts = parse_url($url);
 
@@ -56,9 +58,9 @@ final class HostPolicy
             throw new ConfigurationException(sprintf('Logward %s must not contain a user name or password.', $path));
         }
 
-        if ($scheme !== 'https' && ! ($scheme === 'http' && in_array($host, self::LOCAL_HOSTS, true))) {
+        if ($scheme !== 'https' && ! ($scheme === 'http' && ($allowHttp || in_array($host, self::LOCAL_HOSTS, true)))) {
             throw new ConfigurationException(sprintf(
-                'Logward %s must use https:// (plain http is only allowed for localhost), got "%s".',
+                'Logward %s must use https:// (plain http is only allowed for localhost, or with allow_http on), got "%s".',
                 $path,
                 $scheme,
             ));

@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Log;
 use Logward\Channel\LogwardChannelFactory;
 use Logward\Contracts\StateStore;
 use Logward\Destinations\DestinationRegistry;
+use Logward\Destinations\ElasticsearchDestination;
+use Logward\Destinations\LokiDestination;
 use Logward\Exceptions\ConfigurationException;
 use Logward\State\CacheStore;
 use Logward\State\MemoryStore;
@@ -80,5 +82,28 @@ it('registers every network driver', function (): void {
 
     expect($registry->has('azure_monitor'))->toBeTrue()
         ->and($registry->has('datadog'))->toBeTrue()
+        ->and($registry->has('elasticsearch'))->toBeTrue()
+        ->and($registry->has('opensearch'))->toBeTrue()
+        ->and($registry->has('loki'))->toBeTrue()
         ->and($registry->has('http'))->toBeTrue();
+});
+
+it('builds Loki from the shipped config once a URL is set', function (): void {
+    $config = (require __DIR__.'/../../config/logward.php')['destinations']['loki'];
+    $config['url'] = 'https://logs-prod-012.grafana.net';
+    $client = new FakeHttpClient;
+
+    LokiDestination::fromConfig('loki', $config, fakeHttp($client))->send([jsonLine(1)]);
+
+    expect($client->requests[0]->url)->toBe('https://logs-prod-012.grafana.net/loki/api/v1/push');
+});
+
+it('builds Elasticsearch from the shipped config once a URL is set', function (): void {
+    $config = (require __DIR__.'/../../config/logward.php')['destinations']['elasticsearch'];
+    $config['url'] = 'https://search.example.com';
+    $client = new FakeHttpClient;
+
+    ElasticsearchDestination::fromConfig('elasticsearch', $config, fakeHttp($client))->send([jsonLine(1)]);
+
+    expect($client->requests[0]->url)->toStartWith('https://search.example.com/logs-laravel-default/_bulk?');
 });

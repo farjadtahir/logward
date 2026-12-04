@@ -18,6 +18,8 @@ A secure, high volume log driver for Laravel. Logward redacts personal data befo
 * **Artisan tools**: `logward:key`, `logward:decrypt` and `logward:verify`.
 * **Azure Monitor Logs** through the current Logs Ingestion API, with client secret or managed identity.
 * **Datadog** through the HTTP logs intake, with reserved attributes filled in.
+* **Elasticsearch and OpenSearch** through the bulk API, with data stream support and per document failure tracking.
+* **Grafana Loki**, self hosted or Grafana Cloud, with labels and structured metadata.
 * **Any HTTP endpoint**, with optional HMAC request signing.
 * **Resilient delivery**: retries with backoff and jitter, Retry-After support, a circuit breaker shared across workers, automatic splitting of oversized batches, and partial failure tracking so nothing is lost or sent twice.
 * **Three delivery modes**: send directly, through a Laravel queue, or spool to disk and ship from a separate worker so requests never wait on the network.
@@ -198,7 +200,7 @@ Add the destination to a channel in `config/logward.php`:
 ```php
 'channels' => [
     'production' => [
-        'destinations' => ['local', 'azure'],   // or 'datadog', 'http'
+        'destinations' => ['local', 'azure'],   // or 'datadog', 'elasticsearch', 'loki', 'http'
         // ...
     ],
 ],
@@ -286,6 +288,101 @@ LOGWARD_DATADOG_TAGS=env:production,team:payments
 ```
 
 Records arrive with `ddsource`, `service`, `hostname` and `ddtags` set. Records with an OpenTelemetry trace id from [request correlation](#request-correlation) also get `dd.trace_id` and `dd.span_id`, in the format Datadog documents for OpenTelemetry ids (the low 64 bits as an unsigned decimal), so Datadog links them to their trace. A trace id taken from a `traceparent` header links to the trace; only a span from the OpenTelemetry API links to a span. Datadog reads Logward's `level` as the log status and `timestamp` as the log date by default, so no pipeline setup is needed. Requests stay within Datadog's limits of 5 MB and 1,000 logs, and are gzipped.
+
+### Elasticsearch and OpenSearch
+
+> Built to the documented bulk API and covered by automated tests, but not yet verified against a live cluster. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+
+```dotenv
+LOGWARD_ELASTICSEARCH_URL=https://my-deployment.es.us-east-1.aws.elastic.cloud
+LOGWARD_ELASTICSEARCH_API_KEY=...        # the encoded API key, or use USERNAME and PASSWORD
+LOGWARD_ELASTICSEARCH_INDEX=logs-laravel-default
+```
+
+For OpenSearch, use `'driver' => 'opensearch'`; it behaves the same. Amazon OpenSearch Service with IAM request signing is not supported; use its fine grained access control with a user name and password.
+
+Records are written with `create` actions, so the default `logs-laravel-default` becomes a data stream under Elasticsearch's built in `logs-*-*` template, and a plain index works too. The `timestamp` field is renamed to `@timestamp`, which data streams need.
+
+The bulk API reports failures per document. Logward reads them and keeps only the failed lines: a 429 or 5xx means retry later; anything else, such as a mapping conflict, means the document was refused.
+
+`context` and `extra` hold whatever your code logs, so the same key can be a string in one record and an object in another, which Elasticsearch refuses as a mapping conflict. To avoid that, give the index a template that maps both as `flattened` (in OpenSearch, `flat_object`), before the first record arrives:
+
+```json
+PUT _index_template/logs-laravel
+{
+  "index_patterns": ["logs-laravel-*"],
+  "data_stream": {},
+  "priority": 500,
+  "template": {
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "level": { "type": "keyword" },
+        "channel": { "type": "keyword" },
+        "message": { "type": "text" },
+        "context": { "type": "flattened" },
+        "extra": { "type": "flattened" }
+      }
+    }
+  }
+}
+```
+
+Fields under a flattened object are still searchable, for example `extra.request_id: "01938c2a-..."` in Kibana.
+
+Plain `http://` is refused except for localhost. For a cluster on your private network, set `LOGWARD_ELASTICSEARCH_ALLOW_HTTP=true`; requests then travel unencrypted.
+
+To try it locally, with security off and only for testing:
+
+```bash
+docker run -d --name es -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false elastic/elasticsearch:9.3.2
+# LOGWARD_ELASTICSEARCH_URL=http://localhost:9200, add "elasticsearch" to the channel, then:
+php artisan logward:test
+curl 'http://localhost:9200/logs-laravel-default/_search?pretty'
+```
+
+### Grafana Loki
+
+> Built to Loki's documented push API and covered by automated tests, but not yet verified against a live Loki server. Please [report how it goes](https://github.com/farjadtahir/logward/issues/new?template=live_test_report.yml).
+
+```dotenv
+# Grafana Cloud: the Loki URL, user id and an access policy token with logs:write
+LOGWARD_LOKI_URL=https://logs-prod-012.grafana.net
+LOGWARD_LOKI_USERNAME=123456
+LOGWARD_LOKI_PASSWORD=glc_...
+
+# Self hosted
+LOGWARD_LOKI_URL=https://loki.example.com
+LOGWARD_LOKI_TENANT=team-a              # only for multi tenant Loki
+```
+
+Each record is stored as its JSON line, so LogQL's `| json` gives you every field:
+
+```logql
+{app="shop", level="error"} | json | extra_request_id="01938c2a-7f5e-7d41-9b3a-5c2e8f1a0b6d"
+```
+
+Labels are `app` and `env` from config, plus `level` and `channel` from each record. Keep labels few and low in variety, because Loki creates one stream per distinct combination; never use ids as labels. To filter quickly on request and trace ids, send them as structured metadata instead (Loki 3, where it is on by default):
+
+```dotenv
+LOGWARD_LOKI_METADATA=request_id,trace_id,span_id
+```
+
+```logql
+{app="shop"} | trace_id="4bf92f3577b34da6a3ce929d0e0e4736"
+```
+
+Plain `http://` is refused except for localhost. For a Loki server on your private network, set `LOGWARD_LOKI_ALLOW_HTTP=true`; requests then travel unencrypted.
+
+To try it locally, start Loki, set `LOGWARD_LOKI_URL=http://localhost:3100`, add `loki` to the channel's destinations, and send a test record:
+
+```bash
+docker run -d --name loki -p 3100:3100 grafana/loki:latest
+php artisan logward:test
+curl -G http://localhost:3100/loki/api/v1/query_range --data-urlencode 'query={env="local"}'
+```
+
+Use your own `APP_ENV` value in the query.
 
 ### Any HTTP endpoint
 
@@ -524,6 +621,7 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 * Azure Monitor and Datadog accept a request before indexing it. A successful response means accepted, not yet searchable.
 * Fallback files are replayed automatically only when `LOGWARD_REPLAY_SCHEDULE` is on; otherwise run `logward:replay`.
 * Deduplication folds repeats within one PHP process; it does not compare records across workers.
+* Loki can store the valid entries of a push and refuse the rest with a 400 (for example entries older than its limit). Logward then treats the whole request as refused and keeps it in the fallback file, so replaying it can store the accepted entries a second time.
 
 ## Testing your app
 

@@ -52,7 +52,7 @@ Every destination:
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `driver` | string | | `file`, `azure_monitor`, `datadog`, `http`, or a custom driver |
+| `driver` | string | | `file`, `azure_monitor`, `datadog`, `elasticsearch`, `opensearch`, `loki`, `http`, or a custom driver |
 | `encrypt` | bool | `false` | Needs `security.encryption` |
 | `hash_chain` | bool | `false` | Needs `security.integrity` |
 
@@ -68,7 +68,7 @@ Every destination:
 
 Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` from `LOGWARD_FILE_HASH_CHAIN`.
 
-### Every network destination (azure_monitor, datadog, http)
+### Every network destination (azure_monitor, datadog, elasticsearch, loki, http)
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
@@ -109,11 +109,42 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `tags` | list or comma separated string | none | `LOGWARD_DATADOG_TAGS` |
 | `hostname` | string or null | server host name | `LOGWARD_DATADOG_HOSTNAME` |
 
+### elasticsearch (and opensearch)
+
+| Key | Type | Default | Env | Notes |
+| --- | --- | --- | --- | --- |
+| `url` | https URL (http for localhost) | | `LOGWARD_ELASTICSEARCH_URL` | The cluster's base URL |
+| `allow_http` | bool | `false` | `LOGWARD_ELASTICSEARCH_ALLOW_HTTP` | Allow plain http to any host, for a private network |
+| `index` | index or data stream name | `logs-laravel-default` | `LOGWARD_ELASTICSEARCH_INDEX` | Lowercase letters, digits, `.`, `_` and `-` |
+| `pipeline` | string or null | none | `LOGWARD_ELASTICSEARCH_PIPELINE` | Ingest pipeline to run on every document |
+| `api_key` | string or null | none | `LOGWARD_ELASTICSEARCH_API_KEY` | The encoded key; not together with `username` |
+| `username`, `password` | string or null | none | `LOGWARD_ELASTICSEARCH_USERNAME`, `LOGWARD_ELASTICSEARCH_PASSWORD` | Basic auth |
+| `max_batch_bytes` | int, 1024 or more | `5000000` | | |
+| `max_batch_records` | int, 1 or more | `1000` | | |
+
+### loki
+
+| Key | Type | Default | Env | Notes |
+| --- | --- | --- | --- | --- |
+| `url` | https URL (http for localhost) | | `LOGWARD_LOKI_URL` | Base URL; `/loki/api/v1/push` is added if missing |
+| `allow_http` | bool | `false` | `LOGWARD_LOKI_ALLOW_HTTP` | Allow plain http to any host, for a private network |
+| `labels` | map of label to value | `app` and `env` | | Fixed labels on every stream |
+| `dynamic_labels` | list of `level`, `channel` | both | | Read from each record; an empty list turns them off |
+| `structured_metadata` | list or comma separated string | none | `LOGWARD_LOKI_METADATA` | Extra fields sent as structured metadata (Loki 3) |
+| `tenant` | string or null | none | `LOGWARD_LOKI_TENANT` | Sent as `X-Scope-OrgID` |
+| `username`, `password` | string or null | none | `LOGWARD_LOKI_USERNAME`, `LOGWARD_LOKI_PASSWORD` | Basic auth, as Grafana Cloud uses |
+| `token` | string or null | none | `LOGWARD_LOKI_TOKEN` | Bearer token; not together with `username` |
+| `max_batch_bytes` | int, 1024 or more | `1000000` | | Counts the lines before JSON escaping |
+| `max_batch_records` | int, 1 or more | `1000` | | |
+
+Label names must be letters, digits and underscores, not starting with a digit. At least one label is needed.
+
 ### http
 
 | Key | Type | Default | Env |
 | --- | --- | --- | --- |
 | `url` | https URL (http for localhost) | | `LOGWARD_HTTP_URL` |
+| `allow_http` | bool | `false` | | Allow plain http to any host, for a private network |
 | `format` | `ndjson`, `json` | `ndjson` | `LOGWARD_HTTP_FORMAT` |
 | `headers` | map of name to value | `[]` | |
 | `signing_secret` | string or null | none | `LOGWARD_HTTP_SIGNING_SECRET` |

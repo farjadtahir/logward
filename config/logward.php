@@ -113,8 +113,9 @@ return [
     | Destinations
     |--------------------------------------------------------------------------
     |
-    | Named places that records are sent to. Phase 1 ships the "file" driver;
-    | more drivers can be registered with DestinationRegistry::extend().
+    | Named places that records are sent to. Built in drivers: file,
+    | azure_monitor, datadog, elasticsearch (also as opensearch), loki and
+    | http; more can be registered with DestinationRegistry::extend().
     |
     | file driver:
     |   path            absolute path; with daily rotation the date is added before the extension
@@ -127,7 +128,8 @@ return [
     |   encrypt         encrypt every line with AES 256 GCM (needs security.encryption)
     |   hash_chain      add tamper evidence fields (needs security.integrity)
     |
-    | Network destinations (azure_monitor, datadog, http) also accept:
+    | Network destinations (azure_monitor, datadog, elasticsearch, loki, http)
+    | also accept:
     |   timeout             seconds per request (default 5)
     |   connect_timeout     seconds to connect (default 2)
     |   compress            gzip request bodies over 1 KB
@@ -174,6 +176,35 @@ return [
             'source' => 'laravel',
             'tags' => env('LOGWARD_DATADOG_TAGS'),                // "env:production,team:payments"
             'hostname' => env('LOGWARD_DATADOG_HOSTNAME'),        // defaults to the server host name
+        ],
+
+        // Elasticsearch or OpenSearch, through the bulk API.
+        'elasticsearch' => [
+            'driver' => 'elasticsearch',                                  // or opensearch
+            'url' => env('LOGWARD_ELASTICSEARCH_URL'),                    // https://my-deployment.es.us-east-1.aws.elastic.cloud
+            'allow_http' => env('LOGWARD_ELASTICSEARCH_ALLOW_HTTP', false),
+            'index' => env('LOGWARD_ELASTICSEARCH_INDEX', 'logs-laravel-default'),
+            'pipeline' => env('LOGWARD_ELASTICSEARCH_PIPELINE'),          // optional ingest pipeline
+            'api_key' => env('LOGWARD_ELASTICSEARCH_API_KEY'),            // the encoded API key
+            'username' => env('LOGWARD_ELASTICSEARCH_USERNAME'),          // or basic auth
+            'password' => env('LOGWARD_ELASTICSEARCH_PASSWORD'),
+        ],
+
+        // Grafana Loki, self hosted or Grafana Cloud, through the push API.
+        'loki' => [
+            'driver' => 'loki',
+            'url' => env('LOGWARD_LOKI_URL'),                       // https://logs-prod-012.grafana.net or http://loki:3100
+            'allow_http' => env('LOGWARD_LOKI_ALLOW_HTTP', false),  // plain http to a host on your private network
+            'labels' => [
+                'app' => env('APP_NAME', 'laravel'),
+                'env' => env('APP_ENV', 'production'),
+            ],
+            'dynamic_labels' => ['level', 'channel'],
+            'structured_metadata' => env('LOGWARD_LOKI_METADATA'),  // "request_id,trace_id,span_id" (Loki 3)
+            'tenant' => env('LOGWARD_LOKI_TENANT'),                 // X-Scope-OrgID for multi tenant Loki
+            'username' => env('LOGWARD_LOKI_USERNAME'),             // Grafana Cloud: the stack's user id
+            'password' => env('LOGWARD_LOKI_PASSWORD'),             // Grafana Cloud: an access policy token
+            'token' => env('LOGWARD_LOKI_TOKEN'),                   // or a bearer token, for a proxy in front of Loki
         ],
 
         // Any HTTP endpoint: a collector, SIEM or webhook.
