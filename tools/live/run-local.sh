@@ -2,7 +2,8 @@
 #
 # Checks the Loki and Elasticsearch destinations against real servers in
 # Docker. Starts both, waits until they answer, runs check-local.php, and
-# removes the containers afterwards (keep them with --keep).
+# removes the containers afterwards (keep them with --keep). Both are
+# reachable from this machine only, since Elasticsearch runs without security.
 #
 # Usage, from the repository root:
 #   tools/live/run-local.sh [--keep]
@@ -32,8 +33,8 @@ command -v docker >/dev/null || { echo "Docker is needed: https://docs.docker.co
 docker rm -f "$LOKI_NAME" "$ELASTIC_NAME" >/dev/null 2>&1 || true
 
 echo "Starting Loki ($LOKI_IMAGE) and Elasticsearch ($ELASTIC_IMAGE)..."
-docker run -d --name "$LOKI_NAME" -p 3100:3100 "$LOKI_IMAGE" >/dev/null
-docker run -d --name "$ELASTIC_NAME" -p 9200:9200 \
+docker run -d --name "$LOKI_NAME" -p 127.0.0.1:3100:3100 "$LOKI_IMAGE" >/dev/null
+docker run -d --name "$ELASTIC_NAME" -p 127.0.0.1:9200:9200 \
     -e discovery.type=single-node \
     -e xpack.security.enabled=false \
     -e ES_JAVA_OPTS="-Xms512m -Xmx512m" \
