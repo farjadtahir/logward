@@ -141,6 +141,7 @@ Shipped as `local`, with `encrypt` from `LOGWARD_FILE_ENCRYPT` and `hash_chain` 
 | `buffer.batch_bytes` | int, 1 or more | `262144` | `LOGWARD_BATCH_BYTES` | Bytes per batch |
 | `buffer.flush_interval` | number, 0 or more | `2` | `LOGWARD_FLUSH_INTERVAL` | Seconds; checked on the next record; `0` disables |
 | `fallback.path` | path or `false` for the whole section | `storage/logs/logward-fallback-{destination}.log` | | `{destination}` gives one file per destination |
+| `fallback.encrypt` | bool | `false` | `LOGWARD_FALLBACK_ENCRYPT` | Write failed batches encrypted to `<path>.enc`; needs `security.encryption` |
 | `context` | map of scalars | `[]` | | Static fields added to every record |
 | `include_host` | bool | `true` | | Adds the server host name |
 | `processors` | list of class names | `[]` | | Invokable; run before profile and redaction |

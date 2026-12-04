@@ -16,15 +16,23 @@ use SensitiveParameter;
  * Sends logs to Datadog through the HTTP logs intake (API v2).
  *
  * Datadog's reserved attributes (ddsource, service, hostname, ddtags) are
- * added to every record by splicing a prepared prefix into each line, so no
- * record is decoded or re-encoded. Limits respected: 5 MB uncompressed and
+ * added to every record by splicing a prepared prefix into each line, so
+ * records are not re-encoded. Limits respected: 5 MB uncompressed and
  * 1,000 logs per request. Payloads are gzipped, as Datadog recommends.
+ *
+ * Records carrying an OpenTelemetry trace id (extra.trace_id, from request
+ * correlation) also get a "dd" object with trace_id and span_id in
+ * Datadog's format, the unsigned decimal of the low 64 bits, so Datadog
+ * links the log to its trace. Only those lines are decoded.
  */
 final class DatadogDestination extends AbstractHttpDestination
 {
     private const MAX_PAYLOAD_BYTES = 5_000_000;
 
     private const MAX_RECORDS = 1000;
+
+    /** The longest "dd" object added for trace correlation: two 20 digit ids. */
+    private const MAX_TRACE_FIELDS_BYTES = 74;
 
     /** Fields added to the front of every record, ending in a comma. */
     private readonly string $reservedFields;
@@ -113,6 +121,48 @@ final class DatadogDestination extends AbstractHttpDestination
         return (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
+    /**
+     * The "dd" trace fields for a line, ending in a comma, or an empty
+     * string when the line has no valid trace id in its extra.
+     */
+    public static function traceFields(string $line): string
+    {
+        // Cheap check first, so lines without correlation are never decoded.
+        if (! str_contains($line, '"trace_id":"')) {
+            return '';
+        }
+
+        $record = json_decode($line, true);
+        $extra = is_array($record) ? ($record['extra'] ?? null) : null;
+        $traceId = is_array($extra) ? ($extra['trace_id'] ?? null) : null;
+
+        if (! is_string($traceId) || preg_match('/^[0-9a-f]{32}$/', $traceId) !== 1) {
+            return '';
+        }
+
+        $fields = '"trace_id":"'.self::unsignedDecimal(substr($traceId, 16)).'"';
+        $spanId = $extra['span_id'] ?? null;
+
+        if (is_string($spanId) && preg_match('/^[0-9a-f]{16}$/', $spanId) === 1) {
+            $fields .= ',"span_id":"'.self::unsignedDecimal($spanId).'"';
+        }
+
+        return '"dd":{'.$fields.'},';
+    }
+
+    /**
+     * 16 hex digits as an unsigned 64 bit decimal. PHP integers are signed,
+     * so the value is built in an int and printed with %u, which reads the
+     * same 64 bits as unsigned.
+     */
+    private static function unsignedDecimal(string $hex): string
+    {
+        $high = (int) hexdec(substr($hex, 0, 8));
+        $low = (int) hexdec(substr($hex, 8, 8));
+
+        return sprintf('%u', ($high << 32) | $low);
+    }
+
     protected function maxBatchBytes(): int
     {
         return self::MAX_PAYLOAD_BYTES;
@@ -125,8 +175,9 @@ final class DatadogDestination extends AbstractHttpDestination
 
     protected function perLineOverhead(): int
     {
-        // The comma between records, plus the injected fields minus the brace they replace.
-        return 1 + strlen($this->reservedFields) - 1;
+        // The comma between records, plus the injected fields minus the brace
+        // they replace, plus room for trace correlation fields.
+        return 1 + strlen($this->reservedFields) - 1 + self::MAX_TRACE_FIELDS_BYTES;
     }
 
     protected function deliver(array $lines): void
@@ -136,7 +187,14 @@ final class DatadogDestination extends AbstractHttpDestination
             'Content-Type' => 'application/json',
         ];
 
-        $body = $this->compress($this->jsonArray($lines, $this->reservedFields), $headers);
+        $items = [];
+
+        foreach ($lines as $line) {
+            // Each line is "{...}\n": replace the brace with the added fields and drop the newline.
+            $items[] = $this->reservedFields.self::traceFields($line).substr($line, 1, -1);
+        }
+
+        $body = $this->compress('['.implode(',', $items).']', $headers);
 
         $this->sender->send(new HttpRequest('POST', $this->url, $headers, $body, $this->options->timeout, $this->options->connectTimeout));
     }

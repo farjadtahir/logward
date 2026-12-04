@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Logward\Console;
 
 use Illuminate\Console\Command;
+use Logward\Config\ChannelSettings;
 use Logward\Contracts\Destination;
 use Logward\Delivery\DestinationResolver;
 use Logward\Exceptions\DestinationException;
+use Logward\Exceptions\EncryptionException;
 use Logward\Exceptions\LogwardException;
+use Logward\Security\LineEncrypter;
 use Logward\Support\FallbackWriter;
 use Logward\Support\Quietly;
+use Throwable;
 
 /**
  * Sends the lines in fallback files to their destinations again.
@@ -24,10 +28,24 @@ use Logward\Support\Quietly;
  * With --all, every destination of every channel that has a fallback file
  * is replayed. A destination that is still down fails fast (its circuit
  * breaker is open), so its lines simply go back to wait for the next run.
+ *
+ * Encrypted fallback files ("<path>.enc") are replayed as well. Their lines
+ * are decrypted only in memory, and lines that still fail are encrypted
+ * again before they go back, so they never reach the disk in plain text.
+ * A line that cannot be decrypted (wrong key, or altered) is moved to
+ * "<path>.undecryptable" unchanged, so it cannot block the lines after it.
  */
 final class ReplayCommand extends Command
 {
     private const CHUNK = 500;
+
+    /** Added to the fallback path for lines that could not be decrypted. */
+    private const UNDECRYPTABLE_SUFFIX = '.undecryptable';
+
+    /** Lines of the current file set aside because they could not be decrypted. */
+    private int $setAside = 0;
+
+    private string $setAsideReason = '';
 
     protected $signature = 'logward:replay
         {destination? : The destination to send to, as named under "destinations"}
@@ -79,7 +97,7 @@ final class ReplayCommand extends Command
             $this->warn('This channel shares one fallback file between destinations; lines meant for other destinations will be sent too.');
         }
 
-        return $this->replay($resolver, $channel, $name, $path) ? self::SUCCESS : self::FAILURE;
+        return $this->replay($resolver, $settings, $name, $path) ? self::SUCCESS : self::FAILURE;
     }
 
     private function replayAll(DestinationResolver $resolver): int
@@ -113,7 +131,7 @@ final class ReplayCommand extends Command
 
             if (! str_contains($template, FallbackWriter::DESTINATION_PLACEHOLDER)) {
                 // A shared file cannot be split by destination safely.
-                if (is_file($template)) {
+                if (is_file($template) || is_file(FallbackWriter::encryptedPath($template))) {
                     $this->warn("[{$channel}] skipped: its fallback file is shared between destinations; replay it with a destination name.");
                 }
 
@@ -123,12 +141,12 @@ final class ReplayCommand extends Command
             foreach (array_keys($settings->destinations) as $name) {
                 $path = FallbackWriter::pathFor($template, $name);
 
-                if (! is_file($path)) {
+                if (self::filesFor($path) === []) {
                     continue;
                 }
 
                 $found = true;
-                $allSent = $this->replay($resolver, $channel, $name, $path) && $allSent;
+                $allSent = $this->replay($resolver, $settings, $name, $path) && $allSent;
             }
         }
 
@@ -140,16 +158,72 @@ final class ReplayCommand extends Command
     }
 
     /**
+     * Replays a fallback file and its encrypted twin, whichever exist.
+     *
      * @return bool Whether every line was sent.
      */
-    private function replay(DestinationResolver $resolver, string $channel, string $name, string $path): bool
+    private function replay(DestinationResolver $resolver, ChannelSettings $settings, string $name, string $path): bool
     {
-        if (! is_file($path)) {
+        $files = self::filesFor($path);
+        $channel = $settings->name;
+
+        if ($files === []) {
             $this->info("Nothing to replay: {$path} does not exist.");
 
             return true;
         }
 
+        $allSent = true;
+
+        foreach ($files as $file => $encrypted) {
+            $encrypter = null;
+
+            if ($encrypted) {
+                if ($settings->fallbackKeys === null) {
+                    $this->error("[{$channel}/{$name}] {$file} is encrypted. Set LOGWARD_ENCRYPTION_KEY to replay it.");
+                    $allSent = false;
+
+                    continue;
+                }
+
+                $encrypter = new LineEncrypter($settings->fallbackKeys);
+            }
+
+            $allSent = $this->replayFile($resolver, $channel, $name, $file, $encrypter) && $allSent;
+        }
+
+        return $allSent;
+    }
+
+    /**
+     * The files to replay for a fallback path, mapped to whether they are
+     * encrypted. A path that already ends in ".enc" stands for itself.
+     *
+     * @return array<string, bool>
+     */
+    private static function filesFor(string $path): array
+    {
+        if (str_ends_with($path, FallbackWriter::ENCRYPTED_SUFFIX)) {
+            return is_file($path) ? [$path => true] : [];
+        }
+
+        $files = [];
+
+        foreach ([$path => false, FallbackWriter::encryptedPath($path) => true] as $file => $encrypted) {
+            if (is_file($file)) {
+                $files[$file] = $encrypted;
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * @param  LineEncrypter|null  $encrypter  Set for an encrypted file.
+     * @return bool Whether every line was sent.
+     */
+    private function replayFile(DestinationResolver $resolver, string $channel, string $name, string $path, ?LineEncrypter $encrypter): bool
+    {
         if ($this->option('dry-run')) {
             $this->info(sprintf('[%s/%s] %d line(s) in %s would be sent.', $channel, $name, self::countLines($path), $path));
 
@@ -173,7 +247,7 @@ final class ReplayCommand extends Command
             return false;
         }
 
-        [$sent, $unsent, $reason] = $this->send($working, $destination, $path);
+        [$sent, $unsent, $reason, $setAside] = $this->send($working, $destination, $path, $encrypter);
 
         if ($this->option('delete-after')) {
             Quietly::run(static fn (): bool => unlink($working));
@@ -185,24 +259,38 @@ final class ReplayCommand extends Command
 
         $this->info("[{$channel}/{$name}] sent {$sent} line(s).{$kept}");
 
+        if ($setAside > 0) {
+            $this->error(sprintf(
+                '[%s/%s] %d line(s) could not be decrypted (%s) and were moved to %s. Check LOGWARD_ENCRYPTION_KEY and previous_keys.',
+                $channel,
+                $name,
+                $setAside,
+                $this->setAsideReason,
+                $path.self::UNDECRYPTABLE_SUFFIX,
+            ));
+        }
+
         if ($unsent > 0) {
             $this->error("[{$channel}/{$name}] {$unsent} line(s) could not be sent ({$reason}). They are back in {$path} for the next replay.");
 
             return false;
         }
 
-        return true;
+        return $setAside === 0;
     }
 
     /**
-     * @return array{0: int, 1: int, 2: string|null} Lines sent, lines put back, and why sending stopped.
+     * @param  LineEncrypter|null  $encrypter  Decrypts lines read and encrypts lines put back, for an encrypted file.
+     * @return array{0: int, 1: int, 2: string|null, 3: int} Lines sent, lines put back, why sending
+     *                                                       stopped, and lines set aside as undecryptable.
      */
-    private function send(string $working, Destination $destination, string $fallbackPath): array
+    private function send(string $working, Destination $destination, string $fallbackPath, ?LineEncrypter $encrypter): array
     {
+        $this->setAside = 0;
         $input = fopen($working, 'rb');
 
         if ($input === false) {
-            return [0, 0, 'could not read the file'];
+            return [0, 0, 'could not read the file', 0];
         }
 
         $sent = 0;
@@ -213,7 +301,11 @@ final class ReplayCommand extends Command
                 $line = fgets($input);
 
                 if ($line !== false && trim($line) !== '') {
-                    $chunk[] = str_ends_with($line, "\n") ? $line : $line."\n";
+                    $readable = $this->readable(str_ends_with($line, "\n") ? $line : $line."\n", $encrypter, $fallbackPath);
+
+                    if ($readable !== null) {
+                        $chunk[] = $readable;
+                    }
                 }
 
                 if (count($chunk) < self::CHUNK && $line !== false) {
@@ -228,14 +320,14 @@ final class ReplayCommand extends Command
                         $failed = $error->failedLines() ?? $chunk;
                         $sent += count($chunk) - count($failed);
 
-                        return [$sent, $this->putBack($fallbackPath, $failed, $input), $error->getMessage()];
+                        return [$sent, $this->putBack($fallbackPath, $failed, $input, $encrypter), $error->getMessage(), $this->setAside];
                     }
 
                     $chunk = [];
                 }
 
                 if ($line === false) {
-                    return [$sent, 0, null];
+                    return [$sent, 0, null, $this->setAside];
                 }
             }
         } finally {
@@ -244,13 +336,42 @@ final class ReplayCommand extends Command
     }
 
     /**
+     * A line ready to send: as stored, or decrypted for an encrypted file.
+     * Null when it could not be decrypted; it is then set aside, because
+     * retrying cannot fix a wrong key or an altered line.
+     */
+    private function readable(string $line, ?LineEncrypter $encrypter, string $fallbackPath): ?string
+    {
+        if ($encrypter === null) {
+            return $line;
+        }
+
+        try {
+            return $encrypter->decrypt($line)."\n";
+        } catch (EncryptionException $error) {
+            $this->setAside++;
+            $this->setAsideReason = $error->getMessage();
+            [$written] = Quietly::run(static fn (): int|false => file_put_contents($fallbackPath.self::UNDECRYPTABLE_SUFFIX, $line, FILE_APPEND | LOCK_EX));
+
+            if ($written !== strlen($line)) {
+                // Keep the replayed copy, the only other place this line exists.
+                $this->input->setOption('delete-after', false);
+            }
+
+            return null;
+        }
+    }
+
+    /**
      * Append the failed lines and everything not yet read to the fallback
-     * file, under the same lock the fallback writer uses.
+     * file, under the same lock the fallback writer uses. Failed lines were
+     * decrypted for sending, so in an encrypted file they are encrypted
+     * again; lines not yet read go back exactly as stored.
      *
-     * @param  list<string>  $failed
+     * @param  list<string>  $failed  Lines that were sent and refused, as sent.
      * @param  resource  $input
      */
-    private function putBack(string $path, array $failed, $input): int
+    private function putBack(string $path, array $failed, $input, ?LineEncrypter $encrypter): int
     {
         $rest = [];
 
@@ -260,9 +381,16 @@ final class ReplayCommand extends Command
             }
         }
 
-        $lines = [...$failed, ...$rest];
-        $payload = implode('', $lines);
-        [$written] = Quietly::run(static fn (): int|false => file_put_contents($path, $payload, FILE_APPEND | LOCK_EX));
+        try {
+            $failed = $encrypter === null ? $failed : array_map($encrypter->transform(...), $failed);
+            $lines = [...$failed, ...$rest];
+            $payload = implode('', $lines);
+            [$written] = Quietly::run(static fn (): int|false => file_put_contents($path, $payload, FILE_APPEND | LOCK_EX));
+        } catch (Throwable) {
+            $lines = [...$failed, ...$rest];
+            $payload = '';
+            $written = false;
+        }
 
         if ($written !== strlen($payload)) {
             $this->error("Could not write unsent lines back to {$path}; the replayed copy is kept so nothing is lost.");

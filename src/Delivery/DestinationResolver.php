@@ -98,7 +98,7 @@ final class DestinationResolver
      */
     public function fallback(string $channel): FallbackWriter
     {
-        return $this->fallbacks[$channel] ??= new FallbackWriter($this->settings($channel)->fallbackPath);
+        return $this->fallbacks[$channel] ??= FallbackWriter::forChannel($this->settings($channel));
     }
 
     /**

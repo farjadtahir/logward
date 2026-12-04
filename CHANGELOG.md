@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+* `fallback.encrypt` (`LOGWARD_FALLBACK_ENCRYPT`): failed batches are written encrypted to `<fallback path>.enc`. `logward:replay` reads plain and encrypted files, decrypts only in memory and puts lines that still fail back encrypted; lines that cannot be decrypted are moved to `*.enc.undecryptable` so they cannot block the rest. `logward:status` lists both files.
+* Datadog: records with an OpenTelemetry trace id from request correlation get `dd.trace_id` and `dd.span_id` (unsigned decimal of the low 64 bits), so Datadog links them to their traces.
+* README: the Azure Monitor DCR example adds `RequestId`, `TraceId` and `SpanId` columns, and explains joining with Application Insights on `OperationId`.
 
 ## 1.1.0 (2026-12-04)
 

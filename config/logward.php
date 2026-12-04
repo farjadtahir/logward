@@ -329,7 +329,9 @@ return [
     |               shared: counted across all workers through the state store
     | dedupe        fold runs of identical records into one plus a count
     | fallback      where failed batches are kept; "{destination}" gives each
-    |               destination its own file; false to only use error_log
+    |               destination its own file; false to only use error_log.
+    |               encrypt writes them encrypted to "<path>.enc" instead
+    |               (needs LOGWARD_ENCRYPTION_KEY)
     | context       static fields added to every record's extra
     | include_host  add the server host name, resolved at runtime
     | processors    invokable classes run before profile trimming and redaction
@@ -360,6 +362,7 @@ return [
             'dedupe' => env('LOGWARD_DEDUPE', false),
             'fallback' => [
                 'path' => storage_path('logs/logward-fallback-{destination}.log'),
+                'encrypt' => env('LOGWARD_FALLBACK_ENCRYPT', false),
             ],
             'context' => [
                 'app' => env('APP_NAME', 'laravel'),

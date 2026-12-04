@@ -110,7 +110,15 @@ final class StatusCommand extends Command
 
             if ($settings->fallbackPath !== null) {
                 $path = FallbackWriter::pathFor($settings->fallbackPath, $name);
-                $fallback = is_file($path) ? $path.' ('.$this->size((int) Quietly::run(static fn (): int|false => filesize($path))[0]).')' : 'empty';
+                $files = [];
+
+                foreach ([$path, FallbackWriter::encryptedPath($path)] as $file) {
+                    if (is_file($file)) {
+                        $files[] = $file.' ('.$this->size((int) Quietly::run(static fn (): int|false => filesize($file))[0]).')';
+                    }
+                }
+
+                $fallback = $files === [] ? 'empty' : implode(', ', $files);
             }
 
             if ($waiting !== '' || $fallback !== 'empty') {

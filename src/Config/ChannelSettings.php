@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Logward\Config;
 
 use Logward\Security\DestinationSecurity;
+use Logward\Security\KeyRing;
 use Monolog\Level;
 
 /**
@@ -21,6 +22,8 @@ final class ChannelSettings
      * @param  array<string, DestinationSecurity>  $security  Destination name to its encryption and hash chain options.
      * @param  array<string, scalar|null>  $context  Static fields added to every record.
      * @param  list<string>  $processors  Container bindings or class names of extra processors.
+     * @param  bool  $fallbackEncrypt  Write fallback lines encrypted, to "<fallback path>.enc".
+     * @param  KeyRing|null  $fallbackKeys  Keys for encrypted fallback files; kept when encryption is off so older files stay readable.
      */
     public function __construct(
         public readonly string $name,
@@ -37,5 +40,7 @@ final class ChannelSettings
         public readonly DeliveryMode $delivery = DeliveryMode::Direct,
         public readonly ?QueueSettings $queue = null,
         public readonly GateSettings $gate = new GateSettings,
+        public readonly bool $fallbackEncrypt = false,
+        public readonly ?KeyRing $fallbackKeys = null,
     ) {}
 }

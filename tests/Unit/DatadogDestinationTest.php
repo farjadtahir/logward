@@ -99,3 +99,35 @@ it('keeps sending the other chunks when one is refused', function (): void {
             ->and($client->requests)->toHaveCount(3);
     }
 });
+
+it('adds Datadog trace ids for records with an OpenTelemetry trace id', function (): void {
+    $client = new FakeHttpClient;
+    $traced = json_encode([
+        'level' => 'info',
+        'message' => 'traced',
+        'extra' => ['trace_id' => '4bf92f3577b34da6a3ce929d0e0e4736', 'span_id' => '00f067aa0ba902b7'],
+    ])."\n";
+    $headerOnly = json_encode(['level' => 'info', 'message' => 'from header', 'extra' => ['trace_id' => '4bf92f3577b34da6a3ce929d0e0e4736', 'parent_span_id' => '00f067aa0ba902b7']])."\n";
+    $userContext = json_encode(['level' => 'info', 'message' => 'not ours', 'context' => ['trace_id' => '4bf92f3577b34da6a3ce929d0e0e4736']])."\n";
+
+    DatadogDestination::fromConfig('datadog', datadogConfig(), fakeHttp($client))->send([$traced, $headerOnly, $userContext, jsonLine(4)]);
+
+    $records = FakeHttpClient::records($client->requests[0]);
+
+    expect($records[0]['dd'])->toBe(['trace_id' => '11803532876627986230', 'span_id' => '67667974448284343'])
+        ->and($records[0]['service'])->toBe('shop')
+        ->and($records[0]['extra']['trace_id'])->toBe('4bf92f3577b34da6a3ce929d0e0e4736')
+        ->and($records[1]['dd'])->toBe(['trace_id' => '11803532876627986230'])
+        ->and($records[2])->not->toHaveKey('dd')
+        ->and($records[3])->not->toHaveKey('dd');
+});
+
+it('converts the low 64 bits of a trace id to an unsigned decimal', function (string $traceId, string $expected): void {
+    $line = json_encode(['message' => 'x', 'extra' => ['trace_id' => $traceId]])."\n";
+
+    expect(DatadogDestination::traceFields($line))->toBe('"dd":{"trace_id":"'.$expected.'"},');
+})->with([
+    'top bit set' => ['0000000000000000ffffffffffffffff', '18446744073709551615'],
+    'small' => ['ffffffffffffffff0000000000000001', '1'],
+    'just past signed range' => ['00000000000000008000000000000000', '9223372036854775808'],
+]);

@@ -83,11 +83,15 @@ final class ConfigCompiler
         $reader->section('queue')->onlyKeys(['connection', 'queue', 'tries', 'backoff']);
 
         if (is_array($channel['fallback'] ?? null)) {
-            $reader->section('fallback')->onlyKeys(['path']);
+            $reader->section('fallback')->onlyKeys(['path', 'encrypt']);
         }
 
         $destinations = $this->destinations($channel, $channelName, $path);
         $delivery = $this->delivery($reader);
+        $fallbackPath = $this->fallbackPath($channel, $path);
+        $fallbackEncrypt = $fallbackPath !== null
+            && is_array($channel['fallback'] ?? null)
+            && $reader->section('fallback')->bool('encrypt', false);
 
         return new ChannelSettings(
             name: $channelName,
@@ -96,7 +100,7 @@ final class ConfigCompiler
             redaction: $this->redaction($channel, $path),
             destinations: $destinations,
             buffer: $this->buffer($channel, $path),
-            fallbackPath: $this->fallbackPath($channel, $path),
+            fallbackPath: $fallbackPath,
             context: $this->context($channel, $path),
             includeHost: $this->bool($channel, 'include_host', "{$path}.include_host", true),
             processors: $this->stringList($channel, 'processors', "{$path}.processors"),
@@ -104,6 +108,12 @@ final class ConfigCompiler
             delivery: $delivery,
             queue: $delivery === DeliveryMode::Queue ? $this->queue($reader->section('queue')) : null,
             gate: $this->gate($reader),
+            fallbackEncrypt: $fallbackEncrypt,
+            fallbackKeys: match (true) {
+                $fallbackEncrypt => $this->requiredKeyRing('encryption', 'LOGWARD_ENCRYPTION_KEY', "{$path}.fallback.encrypt"),
+                $fallbackPath !== null => $this->optionalKeyRing('encryption'),
+                default => null,
+            },
         );
     }
 

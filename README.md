@@ -212,7 +212,7 @@ A channel can send to several destinations at once. Each has its own buffer, ret
 
 Logward uses the [Logs Ingestion API](https://learn.microsoft.com/azure/azure-monitor/logs/logs-ingestion-api-overview), not the retired HTTP Data Collector API.
 
-1. Create a custom table, for example `LogwardLogs_CL`, with the columns `TimeGenerated` (datetime), `Level` (string), `Channel` (string), `Message` (string), `Context` (dynamic) and `Extra` (dynamic).
+1. Create a custom table, for example `LogwardLogs_CL`, with the columns `TimeGenerated` (datetime), `Level` (string), `Channel` (string), `Message` (string), `Context` (dynamic), `Extra` (dynamic), `RequestId` (string), `TraceId` (string) and `SpanId` (string).
 2. Create a Data Collection Rule whose stream matches Logward's records and maps them to the table:
 
    ```json
@@ -241,7 +241,7 @@ Logward uses the [Logs Ingestion API](https://learn.microsoft.com/azure/azure-mo
          {
            "streams": ["Custom-LogwardLogs"],
            "destinations": ["workspace"],
-           "transformKql": "source | project TimeGenerated = timestamp, Level = level, Channel = channel, Message = message, Context = context, Extra = extra",
+           "transformKql": "source | project TimeGenerated = timestamp, Level = level, Channel = channel, Message = message, Context = context, Extra = extra, RequestId = tostring(extra.request_id), TraceId = tostring(extra.trace_id), SpanId = tostring(extra.span_id)",
            "outputStream": "Custom-LogwardLogs_CL"
          }
        ]
@@ -268,6 +268,8 @@ Logward uses the [Logs Ingestion API](https://learn.microsoft.com/azure/azure-mo
    LOGWARD_AZURE_CLIENT_ID=...   # only for a user assigned identity
    ```
 
+The last three columns lift the [request correlation](#request-correlation) ids out of `Extra`, so you can filter and join on them. If Application Insights uses the same workspace, `TraceId` holds the same W3C trace id as its `OperationId` column, so a query can join your logs to `AppRequests` and `AppDependencies` on it. Leave the columns out if you do not use correlation.
+
 Tokens are cached in your cache store and shared by all workers, and renewed five minutes before they expire. For Azure Government or Azure operated by 21Vianet, set `LOGWARD_AZURE_AUTHORITY_HOST` and `LOGWARD_AZURE_AUDIENCE` for that cloud.
 
 Azure limits each call to 1 MB and each DCR to 12,000 requests and 2 GB per minute. Logward keeps every call under 1 MB and gzips it, and backs off when Azure asks it to.
@@ -283,7 +285,7 @@ LOGWARD_DATADOG_SERVICE=shop
 LOGWARD_DATADOG_TAGS=env:production,team:payments
 ```
 
-Records arrive with `ddsource`, `service`, `hostname` and `ddtags` set. Datadog reads Logward's `level` as the log status and `timestamp` as the log date by default, so no pipeline setup is needed. Requests stay within Datadog's limits of 5 MB and 1,000 logs, and are gzipped.
+Records arrive with `ddsource`, `service`, `hostname` and `ddtags` set. Records with an OpenTelemetry trace id from [request correlation](#request-correlation) also get `dd.trace_id` and `dd.span_id`, in the format Datadog documents for OpenTelemetry ids (the low 64 bits as an unsigned decimal), so Datadog links them to their trace. A trace id taken from a `traceparent` header links to the trace; only a span from the OpenTelemetry API links to a span. Datadog reads Logward's `level` as the log status and `timestamp` as the log date by default, so no pipeline setup is needed. Requests stay within Datadog's limits of 5 MB and 1,000 logs, and are gzipped.
 
 ### Any HTTP endpoint
 
@@ -436,6 +438,15 @@ php artisan logward:replay datadog --dry-run   # count the lines
 php artisan logward:replay datadog
 ```
 
+To keep failed batches unreadable on disk:
+
+```dotenv
+LOGWARD_FALLBACK_ENCRYPT=true
+LOGWARD_ENCRYPTION_KEY=base64:...   # php artisan logward:key --type=encryption
+```
+
+Every line is then encrypted with AES 256 GCM before it is written, to the fallback path plus `.enc` (for example `logward-fallback-datadog.log.enc`), so plain and encrypted lines never share a file. `logward:replay` handles both files, decrypts lines only in memory, and puts lines that still fail back encrypted. Turning the flag off later is safe while the key is still set. A line that cannot be decrypted (wrong key, or altered) is moved to `*.enc.undecryptable` unchanged, so it cannot hold up the lines after it. `logward:decrypt` also reads `.enc` fallback files.
+
 The file is moved aside first, so new failures start a fresh file while the replay runs. Lines that still fail go back into the fallback file for the next replay. The replayed copy is kept as `*.replayed-<time>` unless you add `--delete-after`.
 
 To replay every destination of every channel at once:
@@ -513,8 +524,6 @@ Buffers are flushed when a request or Artisan command ends, after each queued jo
 * Azure Monitor and Datadog accept a request before indexing it. A successful response means accepted, not yet searchable.
 * Fallback files are replayed automatically only when `LOGWARD_REPLAY_SCHEDULE` is on; otherwise run `logward:replay`.
 * Deduplication folds repeats within one PHP process; it does not compare records across workers.
-* Fallback files are not encrypted unless the destination itself has `encrypt` on.
-* Trace ids are recorded as `trace_id`; they are not yet mapped to Datadog's `dd.trace_id` or Azure Monitor's `operation_Id`, so those services do not link the logs to their own traces on their own.
 
 ## Testing your app
 

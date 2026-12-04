@@ -10,6 +10,7 @@ use Logward\Channel\LogwardChannelFactory;
 use Logward\Delivery\ShipLogBatch;
 use Logward\Delivery\SpoolShipper;
 use Logward\Destinations\DestinationRegistry;
+use Logward\Security\LineEncrypter;
 use Logward\Tests\Fakes\FakeHttpClient;
 use Logward\Transport\HttpResponse;
 
@@ -280,4 +281,62 @@ it('adds a section to artisan about', function (): void {
     useDelivery(new FakeHttpClient, 'spool');
 
     $this->artisan('about')->expectsOutputToContain('Logward')->assertSuccessful();
+});
+
+it('keeps failed batches encrypted when fallback encryption is on', function (): void {
+    ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(400)), 'direct');
+    config()->set('logward.channels.production.fallback.encrypt', true);
+    config()->set('logward.security', ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]]);
+
+    Log::channel('secure')->info('card for jane@example.com');
+    flushLogward();
+
+    expect(is_file($fallback))->toBeFalse()
+        ->and(file_get_contents($fallback.'.enc'))->toContain('"_enc"')
+        ->not->toContain('jane');
+});
+
+it('replays encrypted fallback files and sends plain records', function (): void {
+    $client = new FakeHttpClient;
+    ['fallback' => $fallback] = useDelivery($client, 'direct');
+    config()->set('logward.security', ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]]);
+    $encrypter = new LineEncrypter(testKeyRing());
+    file_put_contents($fallback.'.enc', $encrypter->transform(jsonLine(1)).$encrypter->transform(jsonLine(2)));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog', '--delete-after' => true])
+        ->expectsOutputToContain('[production/datadog] sent 2 line(s)')
+        ->assertSuccessful();
+
+    expect(array_column(FakeHttpClient::records($client->requests[0]), 'message'))->toBe(['event 1', 'event 2'])
+        ->and(glob(dirname($fallback).'/*'))->toBe([]);
+});
+
+it('puts lines that still fail back encrypted', function (): void {
+    ['fallback' => $fallback] = useDelivery((new FakeHttpClient)->always(new HttpResponse(503)), 'direct');
+    config()->set('logward.security', ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]]);
+    $encrypter = new LineEncrypter(testKeyRing());
+    file_put_contents($fallback.'.enc', $encrypter->transform(jsonLine(1)));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog'])->assertFailed();
+
+    $stored = file($fallback.'.enc');
+
+    expect(is_file($fallback))->toBeFalse()
+        ->and($stored)->toHaveCount(1)
+        ->and($encrypter->decrypt($stored[0])."\n")->toBe(jsonLine(1));
+});
+
+it('sets aside lines that cannot be decrypted and sends the rest', function (): void {
+    $client = new FakeHttpClient;
+    ['fallback' => $fallback] = useDelivery($client, 'direct');
+    config()->set('logward.security', ['encryption' => ['key_id' => 'k1', 'key' => testKey('a')]]);
+    $foreign = (new LineEncrypter(testKeyRing('k9', 'z')))->transform(jsonLine(1));
+    file_put_contents($fallback.'.enc', $foreign.(new LineEncrypter(testKeyRing()))->transform(jsonLine(2)));
+
+    $this->artisan('logward:replay', ['destination' => 'datadog'])
+        ->expectsOutputToContain('1 line(s) could not be decrypted')
+        ->assertFailed();
+
+    expect(array_column(FakeHttpClient::records($client->requests[0]), 'message'))->toBe(['event 2'])
+        ->and(file_get_contents($fallback.'.enc.undecryptable'))->toBe($foreign);
 });

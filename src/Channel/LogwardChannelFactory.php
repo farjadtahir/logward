@@ -69,7 +69,7 @@ final class LogwardChannelFactory
     public function __invoke(array $config): Logger
     {
         $settings = $this->resolver->compiler()->compile($config);
-        $fallback = new FallbackWriter($settings->fallbackPath);
+        $fallback = FallbackWriter::forChannel($settings);
 
         $buffers = [];
 
